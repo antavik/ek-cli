@@ -3,22 +3,22 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>com.ekctl.cli</string>
+    <string>io.github.antavik.ek-cli</string>
     <key>CFBundleName</key>
-    <string>ekctl</string>
+    <string>ek-cli</string>
     <key>CFBundleVersion</key>
-    <string>1.0.0</string>
+    <string>dev</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>dev</string>
     <key>CFBundleExecutable</key>
-    <string>ekctl</string>
+    <string>ek-cli</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>ekctl needs access to your calendars to list, create, modify, and delete calendar events.</string>
+    <string>ek-cli needs access to your calendars to list, create, modify, and delete calendar events.</string>
     <key>NSRemindersUsageDescription</key>
-    <string>ekctl needs access to your reminders to list, create, modify, and delete reminders.</string>
+    <string>ek-cli needs access to your reminders to list, create, modify, and delete reminders.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>ekctl needs full access to your calendars to list, create, modify, and delete calendar events.</string>
+    <string>ek-cli needs full access to your calendars to list, create, modify, and delete calendar events.</string>
     <key>NSRemindersFullAccessUsageDescription</key>
-    <string>ekctl needs full access to your reminders to list, create, modify, and delete reminders.</string>
+    <string>ek-cli needs full access to your reminders to list, create, modify, and delete reminders.</string>
 </dict>
 </plist>

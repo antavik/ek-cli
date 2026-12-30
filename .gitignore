@@ -1,7 +1,10 @@
 # Swift Package Manager
 .build/
+# The Makefile's link to .build, for Finder
+/build
 .swiftpm/
-Package.resolved
+# Built by dist.sh
+/dist/
 
 # Xcode
 *.xcodeproj/
@@ -27,6 +30,8 @@ DerivedData/
 .AppleDouble
 .LSOverride
 ._*
+
+.codegraph/
 
 # IDE
 .idea/

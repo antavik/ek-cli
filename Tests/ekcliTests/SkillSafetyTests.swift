@@ -1,0 +1,105 @@
+import Foundation
+import XCTest
+
+@testable import ekcliCore
+
+/// Agents copy command examples from the skill, the README and docs/. Event IDs can carry shell metacharacters chosen
+/// by whoever sent an invitation, and event text is attacker-written, so the docs must say so and show ID placeholders
+/// only inside single quotes. The skill must also tell agents to read no more personal data than the user asked for.
+final class SkillSafetyTests: XCTestCase {
+    private let placeholders = ["EVENT_ID", "REMINDER_ID"]
+
+    // MARK: - Skill
+
+    func testSkillHasUntrustedContentSection() {
+        let skill = BundledSkill.content
+        guard let section = sectionText(headed: "## Untrusted content", in: skill) else {
+            return XCTFail("'## Untrusted content' section not found")
+        }
+        XCTAssertTrue(
+            section.components(separatedBy: "\n").contains("### IDs on the command line"),
+            "'### IDs on the command line' should be a subsection of '## Untrusted content'")
+        XCTAssertTrue(
+            section.contains(":/=._@+-"),
+            "'## Untrusted content' should state the safe ID character set `:/=._@+-`")
+    }
+
+    func testSkillHasPrivacySection() {
+        let skill = BundledSkill.content
+        guard let section = sectionText(headed: "## Privacy", in: skill) else {
+            return XCTFail("'## Privacy' section not found")
+        }
+        XCTAssertTrue(
+            section.contains("--include"),
+            "'## Privacy' should say record details are requested with `--include` only when needed")
+        XCTAssertTrue(
+            section.contains("ek-cli free"),
+            "'## Privacy' should point availability questions at `ek-cli free`, which returns no event text")
+    }
+
+    func testSkillQuotesEveryIDPlaceholder() {
+        assertPlaceholdersAreSingleQuoted(in: BundledSkill.content, source: "BundledSkill.content")
+    }
+
+    // MARK: - README and docs
+
+    func testReadmeHasUntrustedContentSectionAndQuotesIDPlaceholders() throws {
+        let readme = try String(contentsOf: repoRoot.appendingPathComponent("README.md"), encoding: .utf8)
+
+        XCTAssertTrue(
+            readme.components(separatedBy: "\n").contains("## Untrusted calendar content"),
+            "README.md needs a line exactly '## Untrusted calendar content'")
+        assertPlaceholdersAreSingleQuoted(in: readme, source: "README.md")
+    }
+
+    /// The command examples are in docs/reference.md; other pages need not name an ID, but must quote any they name.
+    func testDocsQuoteIDPlaceholders() throws {
+        let docs = repoRoot.appendingPathComponent("docs")
+        let pages = try FileManager.default.contentsOfDirectory(atPath: docs.path).filter { $0.hasSuffix(".md") }
+        XCTAssertTrue(pages.contains("reference.md"), "docs/reference.md not found among \(pages)")
+        for page in pages {
+            let text = try String(contentsOf: docs.appendingPathComponent(page), encoding: .utf8)
+            assertPlaceholdersAreSingleQuoted(in: text, source: "docs/\(page)", mustMention: page == "reference.md")
+        }
+    }
+
+    // MARK: - Helpers
+
+    private var repoRoot: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()  // ekcliTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()
+    }
+
+    private func assertPlaceholdersAreSingleQuoted(
+        in text: String, source: String, mustMention: Bool = true, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        for placeholder in placeholders {
+            XCTAssertTrue(
+                !mustMention || text.contains(placeholder),
+                "\(source) never mentions \(placeholder); the quoting check would pass vacuously",
+                file: file, line: line)
+            // A line offends if the placeholder survives removing every quoted one.
+            let offendingLines = text.components(separatedBy: "\n").filter {
+                $0.replacingOccurrences(of: "'\(placeholder)'", with: "").contains(placeholder)
+            }
+            XCTAssertTrue(
+                offendingLines.isEmpty,
+                "\(source): \(placeholder) must always be written '\(placeholder)'. Offending line(s):\n"
+                    + offendingLines.joined(separator: "\n"),
+                file: file, line: line)
+        }
+    }
+
+    private func sectionText(headed heading: String, in text: String) -> String? {
+        let lines = text.components(separatedBy: "\n")
+        guard let start = lines.firstIndex(of: heading) else { return nil }
+        var section = [lines[start]]
+        for line in lines[(start + 1)...] {
+            if line.hasPrefix("## ") { break }
+            section.append(line)
+        }
+        return section.joined(separator: "\n")
+    }
+}

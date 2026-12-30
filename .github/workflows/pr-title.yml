@@ -1,0 +1,33 @@
+name: PR title
+
+# The title becomes the squash-commit subject on main, and so a line of the
+# release notes: it must be a Conventional Commit. "edited" rechecks it after
+# a retitle.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  conventional:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the title is a Conventional Commit
+        env:
+          # Via env, never interpolated: the title is attacker-controlled.
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: [^ ].*$'
+          if printf '%s\n' "$TITLE" | grep -Eq "$pattern"; then
+            echo "ok: $TITLE"
+            exit 0
+          fi
+          {
+            echo "::error title=PR title::not a Conventional Commit"
+            printf 'title: %s\n' "$TITLE"
+            echo "Use <type>[(scope)][!]: <summary>, with type one of"
+            echo "feat fix perf refactor docs test build ci chore revert."
+          } >&2
+          exit 1

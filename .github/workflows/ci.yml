@@ -1,18 +1,72 @@
 name: CI
 
+# Pull requests, and pushes to main: the README badge shows main's state.
 on:
   push:
     branches: [main]
   pull_request:
 
-jobs:
-  test:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v5
+permissions:
+  contents: read
 
-      - name: Build
-        run: swift build
+jobs:
+  # macOS 15 is the oldest macOS that ek-cli supports, so the whole check runs
+  # there; the newer ones run the tests only.
+  check:
+    name: Lint and test on macOS 15
+    runs-on: macos-15
+    env:
+      # The Xcode used locally: `make lint` is strict, and another swift-format
+      # may judge the same code differently. The MCP Swift SDK needs Swift
+      # 6.2.3 or later. When the runner images drop this Xcode, name a newer
+      # one here and below.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      # Nothing here pushes, so leave no token in .git for third-party linters
+      # and tests to read.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Show the system and the toolchain
+        run: |
+          sw_vers
+          swift --version
+
+      # The runner image has no SwiftLint.
+      - name: Install SwiftLint
+        run: brew install swiftlint
+
+      - name: Lint and test
+        run: make check
+
+  newer-macos:
+    name: Test on macOS ${{ matrix.macos }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      # One macOS failing says nothing about the others: let each one finish.
+      fail-fast: false
+      matrix:
+        include:
+          - macos: 26
+            runner: macos-26
+            xcode: Xcode_26.3.app
+          # GitHub names the macOS 27 image after its Xcode. It holds no Xcode
+          # 26, so this row also tries the next toolchain.
+          - macos: 27
+            runner: xcode-27
+            xcode: Xcode_27.1.app
+    env:
+      DEVELOPER_DIR: /Applications/${{ matrix.xcode }}/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Show the system and the toolchain
+        run: |
+          sw_vers
+          swift --version
 
       - name: Test
-        run: swift test
+        run: make test
