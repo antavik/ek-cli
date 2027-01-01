@@ -2,8 +2,11 @@ import Foundation
 
 /// The clients that are configured through their own program: Claude Code, Codex and OpenCode.
 ///
-/// ek-cli only asks these programs to show or to add its entry. Removing or replacing one is for the user to decide: a
-/// row for an entry that differs fails and gives the commands to do it by hand.
+/// An install only asks these programs to show or to add ek-cli's entry. Removing or replacing one is for the user to
+/// decide: a row for an entry that differs fails and gives the commands to do it by hand.
+///
+/// An uninstall has `claude` and `codex` remove the entry, if it is ek-cli's. OpenCode has no command for that and its
+/// config can hold comments, which a rewrite would lose, so there the row says what to delete by hand.
 extension MCPInstaller {
     /// An entry under ek-cli's name in a client's config.
     struct FoundEntry {
@@ -87,7 +90,7 @@ extension MCPInstaller {
         var commands = "`\(addCommand)`"
         if program == .claude {
             // Claude Code refuses to add a server whose name is taken.
-            let remove = Self.shellCommand(program, ["mcp", "remove", "--scope", "user", Self.serverName])
+            let remove = Self.shellCommand(program, Self.claudeRemoveArguments)
             commands = "`\(remove)` and then \(commands)"
         }
         let place = file.map { " in \($0.path)" } ?? ""
@@ -110,7 +113,7 @@ extension MCPInstaller {
         return "'" + word.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
     }
 
-    /// Why an add may have had no effect. A complaint is cut short: some programs print their whole usage.
+    /// Why a command may have had no effect. A complaint is cut short: some programs print their whole usage.
     private static func explain(_ result: ProcessResult?, of program: ClientProgram) -> String {
         guard let result else { return "\(program.rawValue) could not be started, or did not finish in time." }
         let complaint = text(result.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -178,7 +181,7 @@ extension MCPInstaller {
         {
             return []
         }
-        // Any other answer may hide an entry, so nothing is added after it.
+        // Any other answer may hide an entry, so nothing is added or removed after it.
         guard let result, result.status == 0,
             let answer = (try? JSONSerialization.jsonObject(with: result.stdout)) as? [String: Any],
             let transport = answer["transport"] as? [String: Any]
@@ -228,5 +231,129 @@ extension MCPInstaller {
             }
         }
         return found
+    }
+}
+
+// MARK: - Uninstall
+
+extension MCPInstaller {
+    private static let claudeRemoveArguments = ["mcp", "remove", "--scope", "user", serverName]
+    private static let codexRemoveArguments = ["mcp", "remove", serverName]
+
+    /// `lenient` only matters for Codex: without its program nobody can tell whether there is an entry. The other two
+    /// are looked up in files.
+    func unregister(
+        from client: MCPClient, through program: ClientProgram, lenient: Bool, dryRun: Bool
+    ) throws -> Outcome {
+        switch program {
+        case .claude: return try unregisterFromClaude(client, dryRun: dryRun)
+        case .codex: return try unregisterFromCodex(client, lenient: lenient, dryRun: dryRun)
+        case .opencode: return try deletionByHand(from: client)
+        }
+    }
+
+    /// The file is read before the program is looked for: without an entry, the program isn't needed.
+    private func unregisterFromClaude(_ client: MCPClient, dryRun: Bool) throws -> Outcome {
+        guard let entry = try claudeEntries(of: client).first else { return Outcome(action: .absent) }
+        let remove = Self.shellCommand(.claude, Self.claudeRemoveArguments)
+        guard isOwnEntry(entry.fields, of: client) else {
+            throw otherServerError(client, file: entry.file, remove: remove)
+        }
+        guard let programFile = path(of: .claude) else {
+            throw ConfigFile.InstallError(
+                message:
+                    "\(client.displayName) is changed through its claude program, which isn't in any directory on "
+                    + "PATH. Where it is, run: `\(remove)`")
+        }
+        let note = Self.lossNote(Self.extraKeys(of: entry.fields))
+        if dryRun { return Outcome(action: .wouldUninstall, note: note) }
+
+        let result = run(programFile, Self.claudeRemoveArguments)
+        // As for an add, the entry decides, not the exit status.
+        guard try claudeEntries(of: client).isEmpty else {
+            throw ConfigFile.InstallError(
+                message:
+                    "\(client.displayName) still has the \(Self.serverName) entry after `\(remove)`; run it by hand to "
+                    + "see why. \(Self.explain(result, of: .claude))")
+        }
+        return Outcome(action: .uninstalled, note: note)
+    }
+
+    private func unregisterFromCodex(_ client: MCPClient, lenient: Bool, dryRun: Bool) throws -> Outcome {
+        let remove = Self.shellCommand(.codex, Self.codexRemoveArguments)
+        guard let programFile = path(of: .codex) else {
+            let advice =
+                "\(client.displayName)'s codex program isn't in any directory on PATH, so ek-cli can't tell whether "
+                + "\(client.displayName) has an entry. Where it is, run: `\(remove)`"
+            guard lenient else { throw ConfigFile.InstallError(message: advice) }
+            // Of no interest to someone who never had Codex.
+            return Outcome(action: .skipped, note: isDirectory(directory(of: client)) ? advice : nil)
+        }
+
+        guard let entry = try codexEntries(of: client, at: programFile).first else { return Outcome(action: .absent) }
+        guard isOwnEntry(entry.fields, of: client) else { throw otherServerError(client, file: nil, remove: remove) }
+        // Not every key, as for Claude Code: Codex also prints those that the user never set.
+        let hasEnvironment = (entry.fields["env"] as? [String: Any])?.isEmpty == false
+        let note = Self.lossNote(hasEnvironment ? ["env"] : [])
+        if dryRun { return Outcome(action: .wouldUninstall, note: note) }
+
+        let result = run(programFile, Self.codexRemoveArguments)
+        guard try codexEntries(of: client, at: programFile).isEmpty else {
+            throw ConfigFile.InstallError(
+                message:
+                    "\(client.displayName) still has an \(Self.serverName) entry after `\(remove)`. It may come from a "
+                    + "project or profile config, which that command does not change. "
+                    + Self.explain(result, of: .codex))
+        }
+        return Outcome(action: .uninstalled, note: note)
+    }
+
+    /// Names every place at once: an entry that is left in one of them can still be the one OpenCode uses.
+    private func deletionByHand(from client: MCPClient) throws -> Outcome {
+        let found = try opencodeEntries(of: client)
+        guard !found.isEmpty else { return Outcome(action: .absent) }
+        func place(_ entry: FoundEntry) -> String {
+            "under \"\(entry.keyPath.joined(separator: "."))\" in \(entry.file?.path ?? "its config")"
+        }
+        let warnings = found.filter { !isOwnEntry($0.fields, of: client) }.map {
+            " The entry \(place($0)) is not one that starts ek-cli; delete it only if you mean to."
+        }
+        return Outcome(
+            action: .failed, path: found[0].file?.path,
+            error: "\(client.displayName) has no command to remove an MCP server, and ek-cli does not rewrite its "
+                + "config. To remove the server, delete \"\(Self.serverName)\" "
+                + found.map(place).joined(separator: ", and ")
+                + ", then restart \(client.displayName). Run this command again to check: it should report \"absent\"."
+                + warnings.joined())
+    }
+
+    private func otherServerError(_ client: MCPClient, file: URL?, remove: String) -> ConfigFile.InstallError {
+        let place = file.map { " in \($0.path)" } ?? ""
+        return ConfigFile.InstallError(
+            message:
+                "\(client.displayName) has an \(Self.serverName) entry\(place) that does not start ek-cli as an MCP "
+                + "server, so ek-cli left it. To remove it, run `\(remove)`.")
+    }
+
+    /// What a Claude Code entry has beyond what an install writes, leaving out what is empty.
+    private static func extraKeys(of entry: [String: Any]) -> [String] {
+        entry.filter { key, value in
+            !["type", "command", "args"].contains(key) && !isEmpty(value)
+        }.keys.sorted()
+    }
+
+    private static func isEmpty(_ value: Any) -> Bool {
+        switch value {
+        case is NSNull: return true
+        case let text as String: return text.isEmpty
+        case let list as [Any]: return list.isEmpty
+        case let object as [String: Any]: return object.isEmpty
+        default: return false
+        }
+    }
+
+    /// These clients make no backup, so the row says what goes with the entry. Only the keys: a value can be a secret.
+    private static func lossNote(_ keys: [String]) -> String? {
+        keys.isEmpty ? nil : "The entry also had: \(keys.joined(separator: ", "))."
     }
 }

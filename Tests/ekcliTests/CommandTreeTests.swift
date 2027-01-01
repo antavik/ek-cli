@@ -86,6 +86,7 @@ final class CommandTreeTests: XCTestCase {
             "install": "InstallCommand",
             "uninstall": "UninstallCommand",
             "mcp install": "MCPInstallCommand",
+            "mcp uninstall": "MCPUninstallCommand",
         ]
         let leaves = leafCommands(under: Ekcli.self).map { ($0.path, String(describing: $0.type)) }
         let actual = Dictionary(leaves, uniquingKeysWith: { "\($0) and \($1)" })
@@ -117,6 +118,11 @@ final class CommandTreeTests: XCTestCase {
         XCTAssertEqual(String(describing: type(of: uninstall)), "UninstallCommand")
         XCTAssertNoThrow(
             try Ekcli.parseAsRoot(["uninstall", "--agent", "claude", "--scope", "project", "--dry-run"]))
+    }
+
+    func testMCPUninstallTakesAnAgentAndADryRun() throws {
+        let uninstall = try Ekcli.parseAsRoot(["mcp", "uninstall", "--agent", "claude-desktop", "--dry-run"])
+        XCTAssertEqual(String(describing: type(of: uninstall)), "MCPUninstallCommand")
     }
 
     // MARK: - Root help
@@ -189,6 +195,7 @@ final class CommandTreeTests: XCTestCase {
             ["install", "--agent", "claude"],
             ["uninstall"],
             ["mcp", "install", "--dry-run"],
+            ["mcp", "uninstall"],
             ["mcp"],
         ]
         for arguments in commandLines {

@@ -75,6 +75,27 @@ Claude Code, Codex and OpenCode are set up through their own commands, which kno
 
 Each client gets a row in `results` with an `action` of `installed`, `updated`, `unchanged`, `would-install`, `would-update`, `skipped`, or `failed`. If any client fails, the others are still registered and the command exits `1`.
 
+`ek-cli mcp uninstall` removes the entry again. Run both uninstalls, this one and `ek-cli uninstall`, before you remove ek-cli itself: afterwards the clients would still try to start a server that is gone.
+
+```bash
+ek-cli mcp uninstall --agent all --dry-run                     # see where ek-cli is registered, change nothing
+ek-cli mcp uninstall --agent claude-desktop                    # one client
+ek-cli mcp uninstall --agent claude-desktop --agent lm-studio  # several (repeatable)
+ek-cli mcp uninstall --agent all                               # every supported client
+```
+
+Without `--agent`, nothing is removed, and the error gives the first of these commands. It never prompts. Unlike for an install, `--agent all` looks at every supported client, detected or not, since an entry can outlive the app. Restart the client afterwards so it unloads the server.
+
+Each client gets a row in `results` with an `action` of `uninstalled`, `would-uninstall`, `absent` (there was no entry to remove, which is not an error), `skipped`, or `failed`. `skipped` is only for Codex, when `--agent all` is given and `codex` isn't on your `PATH`: without it ek-cli can't tell whether there is an entry. If you named Codex and didn't pass `all`, that is a failure. If any client fails, the others are still uninstalled and the command exits `1`.
+
+Only an entry named `ek-cli` that starts an ek-cli as an MCP server is removed: its command is this ek-cli or any other program called `ek-cli`, and its first argument is `mcp`. So an entry from an earlier install at another path counts too, and so does one with `--disclaim`. A server at a `url` (or `serverUrl`), or anything else under the name, is left as it is, and the row fails and says how to remove it by hand.
+
+For the clients with a config file, ek-cli takes the `ek-cli` entry out of `mcpServers` and leaves the other servers and settings. The file is rewritten in the same way as by an install, and the original is first copied to `<name>.<timestamp>.bak` beside it (reported as `backupPath`). Earlier backups are never deleted. A file ek-cli can't read as such a config is left untouched, and the row fails.
+
+Claude Code and Codex are changed through their own programs, with `claude mcp remove --scope user ek-cli` and `codex mcp remove ek-cli`. There is no backup, so the row's `note` names what else the entry had, such as `env`, but never the values (for Codex it only looks at `env`). `--dry-run` gives the same note, so you can copy what you want to keep before you uninstall. When Claude Code has an entry but `claude` isn't on your `PATH`, the row fails and gives the command to run.
+
+OpenCode has no command to remove a server, and ek-cli does not rewrite its config, so you remove an entry there by hand. The row fails, in a dry run too, and its `error` names every place that has one. Delete `"ek-cli"` under `mcp.servers` or `mcp`, whichever the error says, in the file it names, restart OpenCode, and run `ek-cli mcp uninstall --agent opencode` again: it should now report `absent`.
+
 ### Tools
 
 A command is a tool, named after its path: `ek-cli event list` is `event_list`, `ek-cli free` is `free`. Options are properties in snake_case (`--dry-run` is `dry_run`). `install`, `uninstall` and `mcp` themselves are not tools, and there is no `format` or `time_format`: a tool answers with the command's JSON in a lighter shape (below). A call that is refused before the command runs, or that the command's argument parser rejects, answers with a plain-text error instead.

@@ -138,7 +138,7 @@ IDs come from ek-cli's own output (`id`, `calendar.id`). Every command explains 
 
 ### 🤖 Made for AI agents
 
-- **MCP server.** `ek-cli mcp` is an MCP server for clients such as Claude Desktop and LM Studio: 15 tools with records small enough for a local model. `ek-cli mcp install` registers it.
+- **MCP server.** `ek-cli mcp` is an MCP server for clients such as Claude Desktop and LM Studio: 15 tools with records small enough for a local model. `ek-cli mcp install` registers it, and `ek-cli mcp uninstall` removes it.
 - **Agent skill.** `ek-cli install` installs an agent skill for Claude Code, Codex, Pi, Antigravity and OpenCode, and `ek-cli uninstall` removes it.
 - **Brief records.** Location, notes, attendees and other details come only when `--include` asks for them, and `--fields` cuts a record down to the fields you name.
 - **Calendar text is treated as untrusted.** Output is escaped, and every delete asks first unless `--yes` is given, and takes `--dry-run`. See [Untrusted calendar content](#untrusted-calendar-content).
@@ -156,7 +156,7 @@ IDs come from ek-cli's own output (`id`, `calendar.id`). Every command explains 
 | `ek-cli free` | Open time slots |
 | `ek-cli install` | Install the agent skill |
 | `ek-cli uninstall` | Remove the agent skill |
-| `ek-cli mcp`, `ek-cli mcp install` | The MCP server, and registering it with a client |
+| `ek-cli mcp`, `ek-cli mcp install`, `ek-cli mcp uninstall` | The MCP server, and registering it with a client or removing it |
 
 The [command reference](docs/reference.md) has every option, the output of each command, date formats, scripting examples and error handling.
 
@@ -169,7 +169,7 @@ ek-cli install --agent claude                 # coding agents with a shell: inst
 ek-cli mcp install --agent claude-desktop     # apps without one: registers the MCP server
 ```
 
-Both take `--agent` several times, `--agent all`, and `--dry-run`. Without `--agent` nothing is installed, and the error names what was found on this Mac. `ek-cli uninstall --agent claude` removes the skill again. [Agents](docs/ai-agents.md) describes where each agent keeps the skill, the MCP tools and their records, and how macOS permissions work under an MCP client.
+Both take `--agent` several times, `--agent all`, and `--dry-run`. Without `--agent` nothing is installed, and the error names what was found on this Mac. `ek-cli uninstall --agent claude` removes the skill again, and `ek-cli mcp uninstall --agent claude-desktop` the MCP server. [Agents](docs/ai-agents.md) describes where each agent keeps the skill, the MCP tools and their records, and how macOS permissions work under an MCP client.
 
 ## Untrusted calendar content
 

@@ -194,6 +194,7 @@ final class FakeCLIs {
         let arguments: [String]
 
         var isAdd: Bool { arguments.dropFirst().first?.hasPrefix("add") ?? false }
+        var isRemove: Bool { arguments.dropFirst().first == "remove" }
     }
 
     enum Answer {
@@ -202,6 +203,8 @@ final class FakeCLIs {
         case fixed(ProcessResult?)
         /// The real effect, but this result.
         case effective(ProcessResult?)
+        /// This effect instead of the real one, with the result it returns.
+        case custom(() -> ProcessResult?)
     }
 
     /// Nothing is written outside this directory.
@@ -212,12 +215,20 @@ final class FakeCLIs {
     var onAdd = Answer.realistic
     /// `codex mcp get`, the only question asked of a program.
     var onGet = Answer.realistic
+    /// The same question once a remove was run, if its answer is not `onGet`.
+    var onGetAfterRemove: Answer?
+    /// Without it a remove is a call the installer isn't meant to make, so an install that removes an entry fails.
+    var allowsRemove = false
+    var onRemove = Answer.realistic
     /// Codex's registered command and arguments. Its file is never read.
     var codexEntry: [String]?
+    /// The environment Codex shows for its entry; nil is shown as null.
+    var codexEnv: [String: String]?
     var codexReportsAbsenceOnStdout = false
 
     private(set) var calls: [Call] = []
     var adds: [Call] { calls.filter(\.isAdd) }
+    var removes: [Call] { calls.filter(\.isRemove) }
 
     init(root: URL, home: URL, environment: [String: String]) {
         self.root = root
@@ -234,8 +245,15 @@ final class FakeCLIs {
         switch (executable.lastPathComponent, Array(arguments.prefix(2))) {
         case ("claude", ["mcp", "add-json"]): return answer(onAdd) { try claudeAdd(arguments) }
         case ("codex", ["mcp", "add"]): return answer(onAdd) { try codexAdd(arguments) }
-        case ("codex", ["mcp", "get"]): return answer(onGet) { try codexGet(arguments) }
+        case ("codex", ["mcp", "get"]):
+            return answer(removes.isEmpty ? onGet : onGetAfterRemove ?? onGet) { try codexGet(arguments) }
         case ("opencode", ["mcp", "add"]): return answer(onAdd) { try opencodeAdd(arguments) }
+        // Checked here, so that no answer set for a remove hides one that is refused or spelled differently.
+        case ("claude", ["mcp", "remove"])
+        where allowsRemove && arguments == ["mcp", "remove", "--scope", "user", "ek-cli"]:
+            return answer(onRemove) { try claudeRemove() }
+        case ("codex", ["mcp", "remove"]) where allowsRemove && arguments == ["mcp", "remove", "ek-cli"]:
+            return answer(onRemove) { codexRemove() }
         default: return answer(.realistic) { throw UnexpectedCall() }
         }
     }
@@ -244,6 +262,7 @@ final class FakeCLIs {
 
     private func answer(_ answer: Answer, realistic: () throws -> ProcessResult) -> ProcessResult? {
         if case .fixed(let result) = answer { return result }
+        if case .custom(let effect) = answer { return effect() }
         do {
             let result = try realistic()
             if case .effective(let other) = answer { return other }
@@ -278,11 +297,25 @@ final class FakeCLIs {
         return Self.result(0, stdout: "Added stdio MCP server ek-cli to user config\n")
     }
 
+    private func claudeRemove() throws -> ProcessResult {
+        guard var config = FileManager.default.contents(atPath: claudeConfig.path).flatMap({ object($0) }),
+            var servers = config["mcpServers"] as? [String: Any], servers.removeValue(forKey: "ek-cli") != nil
+        else { return Self.result(1, stderr: "No user-scoped MCP server found with name: ek-cli\n") }
+        config["mcpServers"] = servers
+        try save(config, to: claudeConfig)
+        return Self.result(0, stdout: "Removed MCP server ek-cli from user config\n")
+    }
+
     // MARK: - Codex
 
     private func codexAdd(_ arguments: [String]) throws -> ProcessResult {
         codexEntry = try operands(arguments, after: ["mcp", "add", "ek-cli", "--"])
         return Self.result(0, stdout: "Added global MCP server 'ek-cli'.\n")
+    }
+
+    private func codexRemove() -> ProcessResult {
+        codexEntry = nil
+        return Self.result(0, stdout: "Removed global MCP server 'ek-cli'.\n")
     }
 
     private func codexGet(_ arguments: [String]) throws -> ProcessResult {
@@ -294,6 +327,7 @@ final class FakeCLIs {
         }
         let transport: [String: Any] = [
             "type": "stdio", "command": codexEntry[0], "args": Array(codexEntry.dropFirst()),
+            "env": codexEnv ?? NSNull(),
         ]
         let entry: [String: Any] = ["name": "ek-cli", "enabled": true, "transport": transport]
         return Self.result(

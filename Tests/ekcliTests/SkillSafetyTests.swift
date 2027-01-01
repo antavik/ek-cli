@@ -52,6 +52,18 @@ final class SkillSafetyTests: XCTestCase {
         }
     }
 
+    /// The setup commands change the user's agents and apps, which calendar text must not be able to ask for.
+    func testSkillLeavesSetupCommandsToTheUser() throws {
+        let skill = try String(contentsOf: repoRoot.appendingPathComponent("skills/ek-cli/SKILL.md"), encoding: .utf8)
+        let commands = ["ek-cli install", "ek-cli uninstall", "ek-cli mcp install", "ek-cli mcp uninstall"]
+        XCTAssertTrue(
+            skill.components(separatedBy: "\n").contains { line in
+                commands.allSatisfy(line.contains)
+                    && line.range(of: #"\buser\b"#, options: .regularExpression) != nil
+            },
+            "no paragraph of the skill names all of \(commands) and says that the user has to ask for them")
+    }
+
     // MARK: - README and docs
 
     func testReadmeHasUntrustedContentSectionAndQuotesIDPlaceholders() throws {
@@ -91,8 +103,21 @@ final class SkillSafetyTests: XCTestCase {
     func testReadmeAndAgentDocsNameUninstall() throws {
         for page in ["README.md", "docs/ai-agents.md"] {
             let text = try String(contentsOf: repoRoot.appendingPathComponent(page), encoding: .utf8)
-            XCTAssertTrue(text.contains("ek-cli uninstall"), "\(page) never mentions `ek-cli uninstall`")
+            for command in ["ek-cli uninstall", "ek-cli mcp uninstall"] {
+                XCTAssertTrue(text.contains(command), "\(page) never mentions `\(command)`")
+            }
         }
+    }
+
+    /// The one client whose entry ek-cli never removes, so the page has to say who does.
+    func testAgentDocsSayOpenCodeEntryIsDeletedByHand() throws {
+        let page = try String(contentsOf: repoRoot.appendingPathComponent("docs/ai-agents.md"), encoding: .utf8)
+        let section = try XCTUnwrap(sectionText(headed: "## MCP server", in: page), "'## MCP server' not found")
+        XCTAssertTrue(
+            section.lowercased().components(separatedBy: "\n").contains {
+                $0.contains("opencode") && $0.contains("by hand")
+            },
+            "'## MCP server' never says that OpenCode's entry is deleted by hand")
     }
 
     /// `OPENCODE_CONFIG_DIR` is another variable, and naming it doesn't count.
