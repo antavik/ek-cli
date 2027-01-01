@@ -195,16 +195,25 @@ extension MCPInstaller {
     }
 
     /// OpenCode reads two files, and an entry can be in two places in each. Its own directory variable adds a directory
-    /// to the usual one and does not replace it. Which entry of several it uses, and which file its `mcp add` writes,
-    /// isn't known here, so every one is returned.
+    /// to the usual one and does not replace it. The file in `OPENCODE_CONFIG` is read too, after the others, because
+    /// OpenCode 2.x takes a config file from that variable. Which entry of several it uses, and which file its `mcp add`
+    /// writes, isn't known here, so every one is returned.
     func opencodeEntries(of client: MCPClient) throws -> [FoundEntry] {
         let base = try location("XDG_CONFIG_HOME", for: client) ?? home.appendingPathComponent(".config")
         var directories = [base.appendingPathComponent("opencode")]
-        if let own = try location("OPENCODE_CONFIG_DIR", for: client), own.path != directories[0].path {
+        if let own = try location("OPENCODE_CONFIG_DIR", for: client),
+            own.standardizedFileURL.path != directories[0].standardizedFileURL.path
+        {
             directories.append(own)
         }
-        let files = directories.flatMap { directory in
+        var files = directories.flatMap { directory in
             ["opencode.json", "opencode.jsonc"].map { directory.appendingPathComponent($0) }
+        }
+        // It may name one of the files above, in any spelling. Read twice, its entry would count as two.
+        if let own = try location("OPENCODE_CONFIG", for: client),
+            !files.contains(where: { $0.standardizedFileURL.path == own.standardizedFileURL.path })
+        {
+            files.append(own)
         }
 
         var found: [FoundEntry] = []

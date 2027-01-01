@@ -95,6 +95,14 @@ final class SkillSafetyTests: XCTestCase {
         }
     }
 
+    /// `OPENCODE_CONFIG_DIR` is another variable, and naming it doesn't count.
+    func testAgentDocsNameOpenCodeConfigFileVariable() throws {
+        let page = try String(contentsOf: repoRoot.appendingPathComponent("docs/ai-agents.md"), encoding: .utf8)
+        XCTAssertNotNil(
+            page.range(of: #"\bOPENCODE_CONFIG\b"#, options: .regularExpression),
+            "docs/ai-agents.md never mentions `OPENCODE_CONFIG`")
+    }
+
     // MARK: - Helpers
 
     private var repoRoot: URL {

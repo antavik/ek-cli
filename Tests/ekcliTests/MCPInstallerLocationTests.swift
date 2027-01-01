@@ -82,6 +82,25 @@ final class MCPInstallerLocationTests: MCPInstallerTestCase {
         }
     }
 
+    // MARK: - OpenCode
+
+    /// The file OpenCode reads can't be found, and it may hold an entry, so nothing is added.
+    func testRelativeOpenCodeConfigFileFails() throws {
+        for dryRun in [true, false] {
+            try resetSandbox()
+            try addProgram("opencode")
+            environment["OPENCODE_CONFIG"] = "my-config.json"
+            try assertNothingWritten("dry run \(dryRun)") {
+                let row = try install(.agent(.opencode), dryRun: dryRun)
+                XCTAssertEqual(row.action, .failed, "dry run \(dryRun)")
+                assertError(
+                    of: row, contains: ["OPENCODE_CONFIG is set to \"my-config.json\"", "absolute path"],
+                    "dry run \(dryRun)")
+            }
+            XCTAssertEqual(clis.adds, [], "dry run \(dryRun)")
+        }
+    }
+
     // MARK: - Antigravity
 
     private let antigravityPair: [MCPClient] = [.agent(.antigravity), .agent(.antigravityIDE)]
