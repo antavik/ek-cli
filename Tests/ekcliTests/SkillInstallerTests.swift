@@ -230,17 +230,17 @@ final class SkillInstallerTests: XCTestCase {
         }
         XCTAssertTrue(message.contains("~/.claude"), message)
         XCTAssertFalse(message.contains(home.path), "the message shows the home directory: \(message)")
-        XCTAssertFalse(message.contains("ek-cli init --agent"), "no agent to suggest a command for: \(message)")
+        XCTAssertFalse(message.contains("`ek-cli "), "no agent to suggest a command for: \(message)")
     }
 
-    /// A bare `ek-cli init` installs nothing: it names the detected agents in a command to paste, never `--agent all`.
+    /// A bare `ek-cli install` installs nothing: it names the detected agents in a command to paste, never `--agent all`.
     func testAgentRequiredMessageSuggestsCommandForDetectedAgents() throws {
         try FileManager.default.createDirectory(
             at: home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(
             at: home.appendingPathComponent(".codex"), withIntermediateDirectories: true)
         let message = installer().agentRequiredMessage()
-        XCTAssertTrue(message.contains("ek-cli init --agent codex --agent claude"), message)
+        XCTAssertTrue(message.contains("`ek-cli install --agent codex --agent claude`"), message)
         for value in SkillAgentSelection.allValueStrings {
             XCTAssertTrue(message.contains(value), "message should list \(value): \(message)")
         }
@@ -253,7 +253,7 @@ final class SkillInstallerTests: XCTestCase {
         try FileManager.default.createDirectory(
             at: home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
         let message = installer().agentRequiredMessage(scope: .project, dryRun: true)
-        XCTAssertTrue(message.contains("`ek-cli init --agent claude --scope project --dry-run`"), message)
+        XCTAssertTrue(message.contains("`ek-cli install --agent claude --scope project --dry-run`"), message)
     }
 
     func testDetectionFindsConfigDirectories() throws {

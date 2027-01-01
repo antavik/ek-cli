@@ -107,7 +107,7 @@ ek-cli event list --calendar Work --days 14       # the next two weeks
 ek-cli event list --search standup --availability busy
 ek-cli event show 'EVENT_ID' --include notes,attendees
 ek-cli event update 'EVENT_ID' --start "friday 10:30" --end "friday 11:00"
-ek-cli event delete 'EVENT_ID' --dry-run          # see what would go, then run it without --dry-run
+ek-cli event delete 'EVENT_ID' --dry-run          # see what would go; without --dry-run it asks first
 
 ek-cli reminder list --list Shopping
 ek-cli reminder complete 'REMINDER_ID'
@@ -138,10 +138,10 @@ IDs come from ek-cli's own output (`id`, `calendar.id`). Every command explains 
 
 ### 🤖 Made for AI agents
 
-- **MCP server.** `ek-cli mcp` is an MCP server for clients such as Claude Desktop and LM Studio: 15 tools with records small enough for a local model. `ek-cli mcp init` registers it.
-- **Agent skill.** `ek-cli init` installs an agent skill for Claude Code, Codex, Pi, Antigravity and OpenCode.
+- **MCP server.** `ek-cli mcp` is an MCP server for clients such as Claude Desktop and LM Studio: 15 tools with records small enough for a local model. `ek-cli mcp install` registers it, and `ek-cli mcp uninstall` removes it.
+- **Agent skill.** `ek-cli install` installs an agent skill for Claude Code, Codex, Pi, Antigravity and OpenCode, and `ek-cli uninstall` removes it.
 - **Brief records.** Location, notes, attendees and other details come only when `--include` asks for them, and `--fields` cuts a record down to the fields you name.
-- **Calendar text is treated as untrusted.** Output is escaped, deletes take `--dry-run`, and `calendar delete` needs `--yes`. See [Untrusted calendar content](#untrusted-calendar-content).
+- **Calendar text is treated as untrusted.** Output is escaped, and every delete asks first unless `--yes` is given, and takes `--dry-run`. See [Untrusted calendar content](#untrusted-calendar-content).
 - **Agent writes are marked.** What an agent writes through the MCP server is stamped in the notes (`By agent 2026-12-25T23:59:59Z`).
 
 ## Commands
@@ -154,8 +154,9 @@ IDs come from ek-cli's own output (`id`, `calendar.id`). Every command explains 
 | `ek-cli alias set`, `remove`, `list` | Short names for calendars and lists, kept in `~/.config/ek-cli/config.json` |
 | `ek-cli today`, `tomorrow`, `next` | Events today, tomorrow, or the next few from now |
 | `ek-cli free` | Open time slots |
-| `ek-cli init` | Install the agent skill |
-| `ek-cli mcp`, `ek-cli mcp init` | The MCP server, and registering it with a client |
+| `ek-cli install` | Install the agent skill |
+| `ek-cli uninstall` | Remove the agent skill |
+| `ek-cli mcp`, `ek-cli mcp install`, `ek-cli mcp uninstall` | The MCP server, and registering it with a client or removing it |
 
 The [command reference](docs/reference.md) has every option, the output of each command, date formats, scripting examples and error handling.
 
@@ -164,11 +165,11 @@ The [command reference](docs/reference.md) has every option, the output of each 
 Two ways in, for two kinds of agent:
 
 ```bash
-ek-cli init --agent claude                 # coding agents with a shell: installs the skill
-ek-cli mcp init --agent claude-desktop     # apps without one: registers the MCP server
+ek-cli install --agent claude                 # coding agents with a shell: installs the skill
+ek-cli mcp install --agent claude-desktop     # apps without one: registers the MCP server
 ```
 
-Both take `--agent` several times, `--agent all`, and `--dry-run`. Without `--agent` nothing is installed, and the error names what was found on this Mac. [Agents](docs/ai-agents.md) describes where each agent keeps the skill, the MCP tools and their records, and how macOS permissions work under an MCP client.
+Both take `--agent` several times, `--agent all`, and `--dry-run`. Without `--agent` nothing is installed, and the error names what was found on this Mac. `ek-cli uninstall --agent claude` removes the skill again, and `ek-cli mcp uninstall --agent claude-desktop` the MCP server. [Agents](docs/ai-agents.md) describes where each agent keeps the skill, the MCP tools and their records, and how macOS permissions work under an MCP client.
 
 ## Untrusted calendar content
 
@@ -177,7 +178,7 @@ Not everything in your calendar was written by you. Anyone can put an event ther
 - `myStatus`, `calendar.calendarType`, `calendar.source` and, with `--include organizer`, `organizer` say where an event came from. They are hints: an invitation can name anyone as its organizer.
 - An event ID ends with the iCal UID chosen by whoever created the event. In a script, pass an ID in a double-quoted variable (`"$ID"`, filled by `jq -r`), which is safe whatever the ID contains. When an ID's text is typed or pasted into a command, single-quote it (`'EVENT_ID'`), and don't paste one that contains anything other than ASCII letters, digits and `:/=._@+-`; an agent should refuse such an ID.
 - CSV and text output escape control characters, and CSV also guards against spreadsheet formulas. JSON output is plain JSON: read it with a JSON parser such as `jq`, not by matching lines.
-- `calendar delete` needs `--yes`, and every delete takes `--dry-run`.
+- Every delete asks in the terminal first and takes `--dry-run`. `--yes` deletes without asking; where there is no terminal to ask in, as in a script, a delete without it is refused.
 
 The agent skill and the MCP server give agents the same rules.
 

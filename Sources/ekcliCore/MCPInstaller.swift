@@ -7,12 +7,17 @@ public struct MCPInstallResult: Equatable, Sendable {
         case unchanged
         case wouldInstall = "would-install"
         case wouldUpdate = "would-update"
+        case uninstalled
+        case wouldUninstall = "would-uninstall"
+        /// Nothing of ek-cli's was there to uninstall, which is no failure.
+        case absent
         case skipped
         case failed
     }
 
     public let client: MCPClient
-    /// The config file, for a client whose file ek-cli edits itself.
+    /// The config file, for a client whose file ek-cli edits itself and for an OpenCode uninstall that failed because
+    /// the entry has to be deleted by hand. Claude Code and Codex have none: their programs make the change.
     public let path: String?
     public let action: Action
     public let backupPath: String?
@@ -34,10 +39,11 @@ public struct MCPInstallResult: Equatable, Sendable {
     }
 }
 
-/// Registers `ek-cli mcp` as an MCP server with other apps.
+/// Registers `ek-cli mcp` as an MCP server with other apps, and removes it again.
 ///
 /// For most clients, ek-cli edits the JSON config file (MCPInstaller+Files.swift). Claude Code, Codex and OpenCode have
-/// a program that does it, which knows their config better than ek-cli (MCPInstaller+CLI.swift).
+/// a program that adds the entry, which knows their config better than ek-cli (MCPInstaller+CLI.swift). Those of Claude
+/// Code and Codex remove it too; OpenCode's can't, so there an uninstall only says what to delete by hand.
 ///
 /// Home, environment and the way to run a program are injected, so tests never touch the real `~` or run a real client.
 public struct MCPInstaller {
@@ -96,7 +102,7 @@ public struct MCPInstaller {
     }
 
     /// The directory whose existence means the client is there.
-    private func directory(of client: MCPClient) -> URL {
+    func directory(of client: MCPClient) -> URL {
         switch client {
         case .claudeDesktop: return claudeDesktopDirectory
         case .lmStudio: return lmStudioHome
@@ -109,7 +115,7 @@ public struct MCPInstaller {
         return fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
-    /// The error for `ek-cli mcp init` without `--agent`. It says what to run, keeping the user's `dryRun`.
+    /// The error for `ek-cli mcp install` without `--agent`. It says what to run, keeping the user's `dryRun`.
     public func clientRequiredMessage(dryRun: Bool) -> String {
         let detected = detectedClients().map(\.name)
         let found: String
@@ -120,7 +126,7 @@ public struct MCPInstaller {
                 "No supported clients detected (looked for \(looked.joined(separator: ", ")), and on PATH for "
                 + "\(programs.joined(separator: ", ")))."
         } else {
-            var command = (["ek-cli mcp init"] + detected.map { "--agent \($0)" }).joined(separator: " ")
+            var command = (["ek-cli mcp install"] + detected.map { "--agent \($0)" }).joined(separator: " ")
             if dryRun { command += " --dry-run" }
             found =
                 "Detected on this Mac: \(detected.joined(separator: ", ")). Run `\(command)` to register ek-cli "
@@ -138,6 +144,9 @@ public struct MCPInstaller {
         var path: String?
         var backupPath: String?
         var error: String?
+        /// What else the user should know. `result(for:_:)` adds it to the row's note, after the restart sentence that it
+        /// writes itself.
+        var note: String?
     }
 
     /// One row per client. With `onlyDetected`, a client this Mac doesn't have is skipped, which is no failure.
@@ -154,44 +163,62 @@ public struct MCPInstaller {
                 return result(
                     for: client, attempt { try register(with: client, through: program, dryRun: dryRun) })
             }
-            do {
-                let file = try configFile(of: client)
-                let arguments = client == .lmStudio ? Self.disclaimedArguments : Self.serverArguments
-                let outcome =
-                    outcomes[file.path]
-                    ?? attempt(path: file.path) { try register(in: file, arguments: arguments, dryRun: dryRun) }
-                outcomes[file.path] = outcome
-                return result(for: client, outcome)
-            } catch {
-                return result(for: client, Outcome(action: .failed, error: ConfigFile.describe(error)))
+            let arguments = client == .lmStudio ? Self.disclaimedArguments : Self.serverArguments
+            return fileResult(for: client, sharing: &outcomes) { file in
+                try register(in: file, arguments: arguments, dryRun: dryRun)
             }
         }
     }
 
-    private func attempt(path: String? = nil, _ register: () throws -> Outcome) -> Outcome {
+    /// The row of a client whose file ek-cli edits. `outcomes` has what was done so far, by the file's path: a file
+    /// that is in it is not changed again.
+    private func fileResult(
+        for client: MCPClient, sharing outcomes: inout [String: Outcome], _ change: (URL) throws -> Outcome
+    ) -> MCPInstallResult {
         do {
-            return try register()
+            let file = try configFile(of: client)
+            let outcome = outcomes[file.path] ?? attempt(path: file.path) { try change(file) }
+            outcomes[file.path] = outcome
+            return result(for: client, outcome)
+        } catch {
+            return result(for: client, Outcome(action: .failed, error: ConfigFile.describe(error)))
+        }
+    }
+
+    private func attempt(path: String? = nil, _ change: () throws -> Outcome) -> Outcome {
+        do {
+            return try change()
         } catch {
             return Outcome(action: .failed, path: path, error: ConfigFile.describe(error))
         }
     }
 
     private func result(for client: MCPClient, _ outcome: Outcome) -> MCPInstallResult {
-        var note: String?
-        if outcome.action == .installed || outcome.action == .updated {
-            var text = "Restart \(client.displayName) to load the server."
+        var notes: [String] = []
+        switch outcome.action {
+        case .installed, .updated:
+            notes.append("Restart \(client.displayName) to load the server.")
             if executable.contains("/.build/") {
-                text += " ek-cli is in a build folder; the entry breaks when it is cleaned."
+                notes.append("ek-cli is in a build folder; the entry breaks when it is cleaned.")
             }
-            note = text
+        case .uninstalled:
+            notes.append("Restart \(client.displayName) to unload the server.")
+        default:
+            break
         }
+        if let note = outcome.note { notes.append(note) }
         return MCPInstallResult(
             client: client, path: outcome.path, action: outcome.action, backupPath: outcome.backupPath,
-            error: outcome.error, note: note)
+            error: outcome.error, note: notes.isEmpty ? nil : notes.joined(separator: " "))
     }
 
     /// The command's whole JSON payload. `status` is `error` if any client failed, but every row is still reported.
-    public static func output(_ results: [MCPInstallResult], dryRun: Bool) -> JSONOutput {
+    public static func output(_ results: [MCPInstallResult], dryRun: Bool) -> CommandOutput {
+        output(results, dryRun: dryRun, failure: "Failed to register ek-cli with")
+    }
+
+    /// `failure` is the error when a client failed, up to the names of those that did.
+    private static func output(_ results: [MCPInstallResult], dryRun: Bool, failure: String) -> CommandOutput {
         var payload: [String: Any] = [
             "results": results.map(\.dictionary),
             "count": results.count,
@@ -200,10 +227,9 @@ public struct MCPInstaller {
         let failed = results.filter { $0.action == .failed }
         if !failed.isEmpty {
             payload["status"] = "error"
-            payload["error"] =
-                "Failed to register ek-cli with " + failed.map(\.client.displayName).joined(separator: ", ")
+            payload["error"] = "\(failure) " + failed.map(\.client.displayName).joined(separator: ", ")
         }
-        return JSONOutput.success(payload)
+        return CommandOutput.success(payload)
     }
 
     // MARK: - Reading configs
@@ -270,5 +296,57 @@ public struct MCPInstaller {
     func startsServer(_ entry: [String: Any], arguments: [String] = Self.serverArguments) -> Bool {
         guard entry["command"] as? String == executable, let current = entry["args"] as? [String] else { return false }
         return current == arguments || current == Self.disclaimedArguments
+    }
+}
+
+// MARK: - Uninstall
+
+extension MCPInstaller {
+    /// One row per client. Whether this Mac has the client makes no difference: an entry can outlive the app, and then
+    /// it is still there to remove.
+    ///
+    /// `lenient`: the user passed `--agent all`. Only changes what an unreachable Codex reports (skipped, not failed).
+    public func uninstall(clients: [MCPClient], lenient: Bool, dryRun: Bool) -> [MCPInstallResult] {
+        // As for install: clients that read one file share its one change. A second look would find nothing.
+        var outcomes: [String: Outcome] = [:]
+        return clients.map { client in
+            if let program = client.program {
+                return result(
+                    for: client,
+                    attempt { try unregister(from: client, through: program, lenient: lenient, dryRun: dryRun) })
+            }
+            return fileResult(for: client, sharing: &outcomes) { file in
+                try unregister(client, in: file, dryRun: dryRun)
+            }
+        }
+    }
+
+    /// Whether an entry under ek-cli's name is one that starts an ek-cli, and so may be removed. Broader than
+    /// `startsServer`: an ek-cli at another path, such as one from before a move to Homebrew, counts too, and so do
+    /// arguments after `mcp`. A server at a URL never does, whatever its other keys say.
+    func isOwnEntry(_ fields: [String: Any], of client: MCPClient) -> Bool {
+        let isOpenCode = client == .agent(.opencode)
+        guard fields["url"] == nil, fields["serverUrl"] == nil else { return false }
+        if let type = fields["type"], type as? String != (isOpenCode ? "local" : "stdio") { return false }
+
+        // OpenCode has the command and its arguments in one array.
+        let words = fields["command"] as? [Any] ?? []
+        let command = (isOpenCode ? words.first : fields["command"]) as? String
+        let arguments = isOpenCode ? Array(words.dropFirst()) : fields["args"] as? [Any] ?? []
+        guard let command, arguments.first as? String == Self.serverArguments[0] else { return false }
+        return command == executable || command.split(separator: "/").last == "ek-cli"
+    }
+
+    /// The error for `ek-cli mcp uninstall` without `--agent`. It doesn't say what was detected: a client that isn't
+    /// can still have the entry.
+    public func clientRequiredForUninstallMessage() -> String {
+        "No client chosen, so nothing was changed. Run `ek-cli mcp uninstall --agent all --dry-run` to see where "
+            + "ek-cli is registered. Valid --agent values: "
+            + MCPClientSelection.allValueStrings.joined(separator: ", ") + "."
+    }
+
+    /// The command's whole JSON payload, as `output` is for an install.
+    public static func uninstallOutput(_ results: [MCPInstallResult], dryRun: Bool) -> CommandOutput {
+        output(results, dryRun: dryRun, failure: "Failed to unregister ek-cli from")
     }
 }

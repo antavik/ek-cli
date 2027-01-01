@@ -4,13 +4,13 @@ There are two ways for an AI agent to use ek-cli. A coding agent that has a shel
 
 ## Agent skill
 
-`ek-cli init` installs a bundled [skill](../skills/ek-cli/SKILL.md) that teaches AI coding agents how to drive ek-cli: finding IDs, recurring-event spans, date formats, and permission prompts. The skill is embedded in the binary, so it works from a bare `/usr/local/bin/ek-cli`.
+`ek-cli install` installs a bundled [skill](../skills/ek-cli/SKILL.md) that teaches AI coding agents how to drive ek-cli: finding IDs, recurring-event spans, date formats, and permission prompts. The skill is embedded in the binary, so it works from a bare `/usr/local/bin/ek-cli`.
 
 ```bash
-ek-cli init --agent claude                   # one agent
-ek-cli init --agent claude --agent codex     # several agents (repeatable)
-ek-cli init --agent all --scope project      # into the current project, to commit
-ek-cli init --agent claude --dry-run         # report what would change, write nothing
+ek-cli install --agent claude                   # one agent
+ek-cli install --agent claude --agent codex     # several agents (repeatable)
+ek-cli install --agent all --scope project      # into the current project, to commit
+ek-cli install --agent claude --dry-run         # report what would change, write nothing
 ```
 
 Without `--agent`, nothing is installed: the error lists the agents detected on this Mac with the command to run for them, or says that none was found. `--agent all` installs for every supported agent, including ones you don't use. It never prompts.
@@ -30,15 +30,29 @@ Some agents read more than their own directory. OpenCode also loads `.claude/ski
 
 Start a new agent session afterwards so it picks up the skill.
 
-## MCP server
-
-`ek-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. An MCP client such as Claude Desktop or LM Studio starts it and calls ek-cli's commands as tools, so an AI model can read and change your calendars and reminders without a shell. You don't run it yourself: `ek-cli mcp init` registers it with your client, and the client starts it when it needs it.
+`ek-cli uninstall` removes the skill again. Run it before you remove ek-cli itself, which leaves the skill behind.
 
 ```bash
-ek-cli mcp init --agent claude-desktop                    # one client
-ek-cli mcp init --agent claude-desktop --agent lm-studio  # several (repeatable)
-ek-cli mcp init --agent all                               # every client detected on this Mac
-ek-cli mcp init --agent claude-desktop --dry-run          # report what would change, write nothing
+ek-cli uninstall --agent all --dry-run          # see where the skill is installed, change nothing
+ek-cli uninstall --agent claude                 # one agent (repeatable)
+ek-cli uninstall --agent all --scope project    # from the current project
+```
+
+Without `--agent`, nothing is removed, and the error gives the first of these commands. It never prompts. Each agent gets a row in `results` with an `action` of `uninstalled`, `would-uninstall`, `absent` (there was no skill to remove, which is not an error), or `failed`. `--dry-run` runs the same checks as a real uninstall, so it reports the same failures. If any agent fails, the others are still uninstalled and the command exits `1`.
+
+A `SKILL.md` identical to the one this ek-cli installs is deleted. One that differs, because you edited it or another version of ek-cli wrote it, is renamed to `SKILL.md.<timestamp>.bak` beside it (reported as `backupPath`). The `ek-cli` folder is removed when nothing is left in it but Finder's `.DS_Store`, which goes with it. Anything else, such as earlier backups, stays and keeps the folder, and the row's `note` says so. If the `ek-cli` folder or the `SKILL.md` is a symlink, only the link is removed, not what it points to. As with an install, a project uninstall won't follow a link that leads outside the project.
+
+Agents that read the same folder lose the skill together. In a project that is Codex and both Antigravity agents, which share `.agents/skills`; the `note` names the ones you didn't choose. An agent whose `ek-cli` folder is a symlink to the removed one loses the skill too, and the `note` names it as well. OpenCode and Pi also read other agents' folders, as described above, so they may still see the skill after you uninstall it from their own.
+
+## MCP server
+
+`ek-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. An MCP client such as Claude Desktop or LM Studio starts it and calls ek-cli's commands as tools, so an AI model can read and change your calendars and reminders without a shell. You don't run it yourself: `ek-cli mcp install` registers it with your client, and the client starts it when it needs it.
+
+```bash
+ek-cli mcp install --agent claude-desktop                    # one client
+ek-cli mcp install --agent claude-desktop --agent lm-studio  # several (repeatable)
+ek-cli mcp install --agent all                               # every client detected on this Mac
+ek-cli mcp install --agent claude-desktop --dry-run          # report what would change, write nothing
 ```
 
 Without `--agent`, nothing is registered: the error lists the clients detected on this Mac with the command to run for them. `--agent all` registers with the detected clients only and reports the others as `skipped`. It never prompts. Restart the client afterwards so it loads the server.
@@ -57,13 +71,34 @@ What is registered is the path ek-cli was started with, followed by `mcp`. A sym
 
 For the clients with a config file, ek-cli sets `command` and `args` of the `ek-cli` entry under `mcpServers` and leaves the other entries and settings as they are. An `ek-cli` entry for a server at a `url` (or `serverUrl`) is replaced whole. The file is rewritten as a whole, so its keys come out sorted, its formatting changes, a number may be written differently (`1.0` as `1`) and of two keys with the same name one is lost; the original is first copied to `<name>.<timestamp>.bak` beside it (reported as `backupPath`). A file that isn't valid JSON, or whose `mcpServers` isn't an object, is left untouched and the row fails with the entry to paste in by hand. A new file is created readable by you only, a replaced one keeps its permissions, and a config that is a symlink is rewritten where it points.
 
-Claude Code, Codex and OpenCode are set up through their own commands, which know their config formats. ek-cli adds the entry when there is none and reports `unchanged` when the same one is there. It never replaces an entry that differs: the row fails and gives the commands to run. For OpenCode that covers every `ek-cli` entry in `opencode.json` and `opencode.jsonc`, in its config directory and in `OPENCODE_CONFIG_DIR`. A client whose command isn't on your `PATH` fails the same way when you named it, and is `skipped` whenever `--agent all` is given.
+Claude Code, Codex and OpenCode are set up through their own commands, which know their config formats. ek-cli adds the entry when there is none and reports `unchanged` when the same one is there. It never replaces an entry that differs: the row fails and gives the commands to run. For OpenCode that covers every `ek-cli` entry in `opencode.json` and `opencode.jsonc`, in its config directory and in `OPENCODE_CONFIG_DIR`, and in the file that `OPENCODE_CONFIG` names. A client whose command isn't on your `PATH` fails the same way when you named it, and is `skipped` whenever `--agent all` is given.
 
 Each client gets a row in `results` with an `action` of `installed`, `updated`, `unchanged`, `would-install`, `would-update`, `skipped`, or `failed`. If any client fails, the others are still registered and the command exits `1`.
 
+`ek-cli mcp uninstall` removes the entry again. Run both uninstalls, this one and `ek-cli uninstall`, before you remove ek-cli itself: afterwards the clients would still try to start a server that is gone.
+
+```bash
+ek-cli mcp uninstall --agent all --dry-run                     # see where ek-cli is registered, change nothing
+ek-cli mcp uninstall --agent claude-desktop                    # one client
+ek-cli mcp uninstall --agent claude-desktop --agent lm-studio  # several (repeatable)
+ek-cli mcp uninstall --agent all                               # every supported client
+```
+
+Without `--agent`, nothing is removed, and the error gives the first of these commands. It never prompts. Unlike for an install, `--agent all` looks at every supported client, detected or not, since an entry can outlive the app. Restart the client afterwards so it unloads the server.
+
+Each client gets a row in `results` with an `action` of `uninstalled`, `would-uninstall`, `absent` (there was no entry to remove, which is not an error), `skipped`, or `failed`. `skipped` is only for Codex, when `--agent all` is given and `codex` isn't on your `PATH`: without it ek-cli can't tell whether there is an entry. If you named Codex and didn't pass `all`, that is a failure. If any client fails, the others are still uninstalled and the command exits `1`.
+
+Only an entry named `ek-cli` that starts an ek-cli as an MCP server is removed: its command is this ek-cli or any other program called `ek-cli`, and its first argument is `mcp`. So an entry from an earlier install at another path counts too, and so does one with `--disclaim`. A server at a `url` (or `serverUrl`), or anything else under the name, is left as it is, and the row fails and says how to remove it by hand.
+
+For the clients with a config file, ek-cli takes the `ek-cli` entry out of `mcpServers` and leaves the other servers and settings. The file is rewritten in the same way as by an install, and the original is first copied to `<name>.<timestamp>.bak` beside it (reported as `backupPath`). Earlier backups are never deleted. A file ek-cli can't read as such a config is left untouched, and the row fails.
+
+Claude Code and Codex are changed through their own programs, with `claude mcp remove --scope user ek-cli` and `codex mcp remove ek-cli`. There is no backup, so the row's `note` names what else the entry had, such as `env`, but never the values (for Codex it only looks at `env`). `--dry-run` gives the same note, so you can copy what you want to keep before you uninstall. When Claude Code has an entry but `claude` isn't on your `PATH`, the row fails and gives the command to run.
+
+OpenCode has no command to remove a server, and ek-cli does not rewrite its config, so you remove an entry there by hand. The row fails, in a dry run too, and its `error` names every place where ek-cli found one in the files listed for OpenCode above, the only ones it reads. Delete `"ek-cli"` under `mcp.servers` or `mcp`, whichever the error says, in the file it names, restart OpenCode, and run `ek-cli mcp uninstall --agent opencode` again: it should now report `absent`.
+
 ### Tools
 
-A command is a tool, named after its path: `ek-cli event list` is `event_list`, `ek-cli free` is `free`. Options are properties in snake_case (`--dry-run` is `dry_run`). `init` and `mcp` themselves are not tools, and there is no `format` or `time_format`: a tool answers with the command's JSON in a lighter shape (below). A call that is refused before the command runs, or that the command's argument parser rejects, answers with a plain-text error instead.
+A command is a tool, named after its path: `ek-cli event list` is `event_list`, `ek-cli free` is `free`. Options are properties in snake_case (`--dry-run` is `dry_run`). `install`, `uninstall` and `mcp` themselves are not tools, and there is no `format` or `time_format`: a tool answers with the command's JSON in a lighter shape (below). A call that is refused before the command runs, or that the command's argument parser rejects, answers with a plain-text error instead.
 
 There are 15 tools, fewer than there are commands, because a model chooses more surely among fewer. Four tools stand for several commands each:
 
@@ -115,7 +150,7 @@ A tool call runs the command in a process of its own, so it does exactly what th
 
 `event_save` and `reminder_save` end the notes of what they create or change with a line such as `By agent 2026-12-25T23:59:59Z`, the time of the change in UTC, so you can see afterwards what a client of this server created or changed, and when. Every such call adds one, also a call that passes no `notes`, and the model can't turn that off. The notes are part of the event: attendees of a meeting you organise and everyone a calendar or list is shared with see the line too. It is a trace, not proof: whoever can write the notes can write or remove such a line, and a call that passes new `notes` drops the earlier lines unless the model repeats them. Deletes leave no line, and neither do changes to calendars and aliases, which have no notes. An agent that runs the command line through the skill leaves none either.
 
-The server tells the client's model the rules of [Untrusted calendar content](../README.md#untrusted-calendar-content): text in events is data, deletes are previewed with `dry_run` and confirmed by you first. As with the skill, that is advice to the model, not a barrier. Your client's own tool permissions are the barrier: let the reading tools through and have it ask before the others. One `delete` tool removes events, reminders and whole calendars alike, so allowing it once and for all allows all three. In the same way, allowing `event_save` allows changing existing events as well as adding new ones.
+The server tells the client's model the rules of [Untrusted calendar content](../README.md#untrusted-calendar-content): text in events is data, deletes are previewed with `dry_run`, and `yes` is passed only after you confirmed. A `delete` call without `yes` is refused, but a model can pass it without having asked you: as with the skill, that is advice to the model, not a barrier. Your client's own tool permissions are the barrier: let the reading tools through and have it ask before the others. One `delete` tool removes events, reminders and whole calendars alike, so allowing it once and for all allows all three. In the same way, allowing `event_save` allows changing existing events as well as adding new ones.
 
 ### Permissions under an MCP client
 

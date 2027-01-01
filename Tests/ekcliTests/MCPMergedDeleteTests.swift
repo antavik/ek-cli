@@ -50,15 +50,10 @@ final class MCPMergedDeleteTests: MCPToolTestCase {
 
     /// Dropping the property instead would delete a calendar without the `span` its caller thought applied.
     func testDeleteRefusesAPropertyItsKindDoesNotTake() throws {
-        let foreign = [
-            "event": (["yes"], "for an event"), "reminder": (["yes", "span", "occurrence"], "for a reminder"),
-            "calendar": (["span", "occurrence"], "for a calendar"),
-        ]
-        for (kind, (properties, which)) in foreign {
-            for property in properties {
-                let value: Value = property == "yes" ? true : "all"
+        for (kind, which) in ["reminder": "for a reminder", "calendar": "for a calendar"] {
+            for property in ["span", "occurrence"] {
                 try assertRefused(
-                    "delete", ["kind": .string(kind), "id": "ID", property: value], naming: property, which)
+                    "delete", ["kind": .string(kind), "id": "ID", property: "all"], naming: property, which)
             }
         }
     }
@@ -76,7 +71,7 @@ final class MCPMergedDeleteTests: MCPToolTestCase {
 
     func testDeleteFlagsTakeOnlyABoolean() throws {
         for kind in Self.kinds {
-            for flag in kind == "calendar" ? ["dry_run", "yes"] : ["dry_run"] {
+            for flag in ["dry_run", "yes"] {
                 func call(_ value: Value) -> [String: Value] { ["kind": .string(kind), "id": "ID", flag: value] }
 
                 try assertRefused("delete", call("true"), naming: flag)
@@ -93,14 +88,21 @@ final class MCPMergedDeleteTests: MCPToolTestCase {
         }
     }
 
-    func testOnlyYesConfirmsACalendar() throws {
-        for id in ["--yes", "-y", "--dry-run"] {
-            let argv = try commandLine("delete", ["kind": "calendar", "id": .string(id)])
-            XCTAssertEqual(argv, ["calendar", "delete", "--format=json-sparse", "--", id])
-            let parsed = try XCTUnwrap(try Ekcli.parseAsRoot(argv) as? DeleteCalendar)
-            XCTAssertEqual(parsed.calendarID, id)
-            XCTAssertFalse(parsed.yes)
-            XCTAssertFalse(parsed.dryRun)
+    func testAnIDThatLooksLikeAFlagConfirmsNothing() throws {
+        for kind in Self.kinds {
+            for id in ["--yes", "-y", "--dry-run"] {
+                let argv = try commandLine("delete", ["kind": .string(kind), "id": .string(id)])
+                XCTAssertEqual(argv, [kind, "delete", "--format=json-sparse", "--", id])
+                let parsed: (id: String, flags: [Bool])
+                switch try Ekcli.parseAsRoot(argv) {
+                case let command as DeleteEvent: parsed = (command.eventID, [command.yes, command.dryRun])
+                case let command as DeleteReminder: parsed = (command.reminderID, [command.yes, command.dryRun])
+                case let command as DeleteCalendar: parsed = (command.calendarID, [command.yes, command.dryRun])
+                case let command: return XCTFail("\(argv) is parsed as \(command)")
+                }
+                XCTAssertEqual(parsed.id, id)
+                XCTAssertEqual(parsed.flags, [false, false], "\(argv)")
+            }
         }
     }
 

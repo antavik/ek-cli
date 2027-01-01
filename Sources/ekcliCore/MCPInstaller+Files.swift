@@ -32,6 +32,15 @@ extension MCPInstaller {
         let servers: [String: Any]
         /// What the client has under ek-cli's name.
         let entry: [String: Any]?
+
+        /// What to write to the file to change its servers and nothing else.
+        func data(replacingServersWith servers: [String: Any]) throws -> Data {
+            var data = try JSONSerialization.data(
+                withJSONObject: root.merging([serversKey: servers]) { $1 },
+                options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            data.append(0x0A)
+            return data
+        }
     }
 
     func configFile(of client: MCPClient) throws -> URL {
@@ -59,7 +68,17 @@ extension MCPInstaller {
     func register(in link: URL, arguments: [String], dryRun: Bool) throws -> Outcome {
         let file = try target(of: link)
         let original = try contents(of: file)
-        let config = try parse(original ?? Data(), from: file, arguments: arguments)
+        let config: Config
+        do {
+            config = try parse(original ?? Data(), from: file)
+        } catch {
+            // ek-cli won't touch a config it can't use, so the error shows what to add by hand.
+            let snippet = try Self.json([Self.serversKey: [Self.serverName: self.entry(arguments: arguments)]])
+            throw ConfigFile.InstallError(
+                message:
+                    "\(ConfigFile.describe(error)) ek-cli left the file as it is. Fix it and run this again, or add "
+                    + "the server by hand: \(snippet)")
+        }
         let existing = config.entry
         // What belongs to a server at a URL, such as its headers, means nothing to one that is started as a program,
         // so nothing of it stays. Antigravity names the URL `serverUrl`.
@@ -75,15 +94,45 @@ extension MCPInstaller {
         let hasFlag = kept["args"] as? [String] == Self.disclaimedArguments
         let entry = entry(arguments: hasFlag ? Self.disclaimedArguments : arguments)
         let servers = config.servers.merging([Self.serverName: kept.merging(entry) { $1 }]) { $1 }
-        var updated = try JSONSerialization.data(
-            withJSONObject: config.root.merging([Self.serversKey: servers]) { $1 },
-            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        updated.append(0x0A)
+        let updated = try config.data(replacingServersWith: servers)
 
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         let backup = try replace(file, holding: original, with: updated)
         return Outcome(
             action: existing == nil ? .installed : .updated, path: link.path, backupPath: backup?.path)
+    }
+
+    /// Takes the entry out of `link`, if it is ek-cli's. Everything else stays, `mcpServers` too when that leaves it
+    /// empty. A link is followed as in `register`.
+    func unregister(_ client: MCPClient, in link: URL, dryRun: Bool) throws -> Outcome {
+        let absent = Outcome(action: .absent, path: link.path)
+        let file = try target(of: link)
+        guard let original = try contents(of: file) else { return absent }
+        let config: Config
+        do {
+            config = try parse(original, from: file)
+        } catch {
+            throw ConfigFile.InstallError(
+                message:
+                    "\(ConfigFile.describe(error)) ek-cli left the file as it is. Fix it, or delete "
+                    + "\"\(Self.serverName)\" under \"\(Self.serversKey)\" by hand.")
+        }
+        guard let entry = config.entry else { return absent }
+        guard isOwnEntry(entry, of: client) else {
+            throw ConfigFile.InstallError(
+                message:
+                    "\(link.path) has an \(Self.serverName) entry that does not start ek-cli as an MCP server, so "
+                    + "ek-cli left it. To remove it, delete \"\(Self.serverName)\" under \"\(Self.serversKey)\" in "
+                    + "\(link.path).")
+        }
+
+        // Only now: a directory that can't be written is no problem when there is nothing to remove.
+        try ConfigFile.checkDirectoryIsCreatable(file.deletingLastPathComponent())
+        if dryRun { return Outcome(action: .wouldUninstall, path: link.path) }
+
+        let servers = config.servers.filter { $0.key != Self.serverName }
+        let backup = try replace(file, holding: original, with: config.data(replacingServersWith: servers))
+        return Outcome(action: .uninstalled, path: link.path, backupPath: backup?.path)
     }
 
     private func entry(arguments: [String]) -> [String: Any] { ["command": executable, "args": arguments] }
@@ -101,23 +150,14 @@ extension MCPInstaller {
         return URL(fileURLWithPath: String(cString: resolved))
     }
 
-    /// A blank file is an empty config. One that can't be used is an error that shows what to add by hand, because
-    /// ek-cli won't touch it: an entry with `arguments`.
-    private func parse(_ data: Data, from file: URL, arguments: [String]) throws -> Config {
-        do {
-            let isBlank = data.allSatisfy { [0x20, 0x09, 0x0A, 0x0D].contains($0) }
-            let root = isBlank ? [:] : try Self.object(data, from: file)
-            let servers = try Self.object(at: Self.serversKey, in: root, from: file) ?? [:]
-            return Config(
-                root: root, servers: servers,
-                entry: try Self.object(at: Self.serverName, in: servers, from: file))
-        } catch {
-            let snippet = try Self.json([Self.serversKey: [Self.serverName: entry(arguments: arguments)]])
-            throw ConfigFile.InstallError(
-                message:
-                    "\(ConfigFile.describe(error)) ek-cli left the file as it is. Fix it and run this again, or add "
-                    + "the server by hand: \(snippet)")
-        }
+    /// A blank file is an empty config. The errors only say what is wrong with the file; what to do about it depends on
+    /// what the caller was going to change.
+    private func parse(_ data: Data, from file: URL) throws -> Config {
+        let isBlank = data.allSatisfy { [0x20, 0x09, 0x0A, 0x0D].contains($0) }
+        let root = isBlank ? [:] : try Self.object(data, from: file)
+        let servers = try Self.object(at: Self.serversKey, in: root, from: file) ?? [:]
+        return Config(
+            root: root, servers: servers, entry: try Self.object(at: Self.serverName, in: servers, from: file))
     }
 
     /// Writes `data` to `file` and returns the backup of what it held before, nil when there was no file. A new file is

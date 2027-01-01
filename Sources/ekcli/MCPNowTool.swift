@@ -21,7 +21,7 @@ enum NowTool {
         guard arguments.allSatisfy(\.value.isNull) else {
             throw ToolArgumentError(message: "`now` takes no properties.")
         }
-        return JSONOutput.success(clock(now: now, calendar: calendar)).format(.sparseJSON)
+        return CommandOutput.success(clock(now: now, calendar: calendar)).format(.sparseJSON)
     }
 
     /// `now` as a model needs it, in `calendar`'s time zone, the one every other tool reads and writes dates in.

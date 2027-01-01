@@ -116,9 +116,7 @@ public enum AlarmParsing {
 /// Why an alarm-list flag was rejected. `description` is the user-facing message; it names the entry but not the flag,
 /// so a caller can prefix whichever flag it was (`--alarms`, `--add-alarms`).
 public enum AlarmParsingError: Error, CustomStringConvertible, Equatable {
-    /// `10,,30`, `10,` — `input` is the whole flag value, since the entry is blank.
     case emptyEntry(input: String)
-    /// `none,10` — `input` is the whole flag value.
     case noneInList(input: String)
     case unrecognised(entry: String)
     case unknownUnit(entry: String, unit: String)

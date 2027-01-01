@@ -3,7 +3,7 @@ import XCTest
 
 @testable import ekcliCore
 
-/// Not client-specific: names, detection, the bare `ek-cli mcp init` message, the payload and the registered path.
+/// Not client-specific: names, detection, the bare `ek-cli mcp install` message, the payload and the registered path.
 final class MCPInstallerTests: MCPInstallerTestCase {
     /// The directory whose existence means the client is there.
     private let directories: [(client: MCPClient, path: String)] = [
@@ -152,20 +152,20 @@ final class MCPInstallerTests: MCPInstallerTestCase {
         try addProgram("codex")
         try assertNothingWritten("message") {
             let message = installer().clientRequiredMessage(dryRun: false)
-            XCTAssertTrue(message.contains("`ek-cli mcp init --agent claude-desktop --agent codex`"), message)
+            XCTAssertTrue(message.contains("`ek-cli mcp install --agent claude-desktop --agent codex`"), message)
             XCTAssertFalse(message.contains("--agent all"), message)
             assertListsEveryValue(message)
 
             let dryRun = installer().clientRequiredMessage(dryRun: true)
             XCTAssertTrue(
-                dryRun.contains("`ek-cli mcp init --agent claude-desktop --agent codex --dry-run`"), dryRun)
+                dryRun.contains("`ek-cli mcp install --agent claude-desktop --agent codex --dry-run`"), dryRun)
         }
         XCTAssertEqual(clis.calls, [])
     }
 
     func testClientRequiredMessageWithNothingDetected() {
         let message = installer().clientRequiredMessage(dryRun: false)
-        XCTAssertFalse(message.contains("ek-cli mcp init --agent"), "no client to give a command for: \(message)")
+        XCTAssertFalse(message.contains("`ek-cli "), "no client to give a command for: \(message)")
         XCTAssertFalse(message.contains(home.path), "the message shows the home directory: \(message)")
         assertListsEveryValue(message)
     }

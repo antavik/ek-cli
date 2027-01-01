@@ -6,12 +6,13 @@ import XCTest
 /// How each program's current entry is found and read: Claude Code's and OpenCode's from files, Codex's by asking it.
 final class MCPInstallerCLIEntryTests: MCPInstallerTestCase {
     private func assertOnlyReads(
-        _ client: MCPClient, _ action: MCPInstallResult.Action, _ label: String, line: UInt = #line
+        _ client: MCPClient, _ action: MCPInstallResult.Action, _ label: String, errorParts: [String] = [],
+        line: UInt = #line
     ) throws {
         try assertNothingWritten(label, line: line) {
             let row = try install(client)
             XCTAssertEqual(row.action, action, "\(label): \(row.error ?? "")", line: line)
-            if action == .failed { assertError(of: row, contains: [], label, line: line) }
+            if action == .failed { assertError(of: row, contains: errorParts, label, line: line) }
         }
         XCTAssertEqual(clis.adds, [], label, line: line)
     }
@@ -255,5 +256,107 @@ final class MCPInstallerCLIEntryTests: MCPInstallerTestCase {
             }
             try assertOnlyReads(.agent(.opencode), action, label)
         }
+    }
+
+    // MARK: - OpenCode's config file variable
+
+    private var usualOpenCodeFile: URL { home.appendingPathComponent(".config/opencode/opencode.json") }
+    /// Where `OPENCODE_CONFIG` points: neither the name nor the directory is one that is read anyway.
+    private var ownOpenCodeFile: URL { root.appendingPathComponent("elsewhere/my-config.json") }
+
+    private func setUpOpenCode(usual: String? = nil, own: String?) throws {
+        try setUpOpenCode(usual.map { ["opencode.json": $0] } ?? [:])
+        if let own { try write(own, to: ownOpenCodeFile) }
+        environment["OPENCODE_CONFIG"] = ownOpenCodeFile.path
+    }
+
+    /// An entry in each of the two places, in plain JSON.
+    private func plainConfigs(_ entry: String) -> [String] {
+        [#"{"mcp": {"ek-cli": \#(entry)}}"#, #"{"mcp": {"servers": {"ek-cli": \#(entry)}}}"#]
+    }
+
+    private var sameEntry: String { #"{"type": "local", "command": ["\#(executable)", "mcp"]}"# }
+    private let oldEntry = #"{"type": "local", "command": ["/old/ek-cli", "mcp"]}"#
+
+    func testOpenCodeConfigFileWithTheSameEntryIsUnchanged() throws {
+        for config in plainConfigs(sameEntry) {
+            try setUpOpenCode(own: config)
+            try assertOnlyReads(.agent(.opencode), .unchanged, config)
+        }
+    }
+
+    func testOpenCodeConfigFileWithADifferentEntryFails() throws {
+        for config in [#"{"type": "remote", "url": "http://x"}"#, oldEntry].flatMap(plainConfigs) {
+            try setUpOpenCode(own: config)
+            try assertOnlyReads(
+                .agent(.opencode), .failed, config,
+                errorParts: ["already has a different ek-cli entry", ownOpenCodeFile.path])
+        }
+    }
+
+    /// The variable adds a file to the usual ones, which are read first, and replaces none.
+    func testOpenCodeConfigFileAndUsualFileBothHaveToMatch() throws {
+        for (same, old) in zip(plainConfigs(sameEntry), plainConfigs(oldEntry)) {
+            let cases = [
+                (usual: same, own: old, named: ownOpenCodeFile.lastPathComponent),
+                (usual: old, own: same, named: usualOpenCodeFile.lastPathComponent),
+                (usual: old, own: old, named: usualOpenCodeFile.lastPathComponent),
+            ]
+            for (usual, own, named) in cases {
+                try setUpOpenCode(usual: usual, own: own)
+                try assertOnlyReads(
+                    .agent(.opencode), .failed, "usual: \(usual), own: \(own)",
+                    errorParts: ["already has a different ek-cli entry", "/\(named)"])
+            }
+        }
+    }
+
+    func testMissingOpenCodeConfigFileIsSkipped() throws {
+        try setUpOpenCode(own: nil)
+        let row = try install(.agent(.opencode))
+        XCTAssertEqual(row.action, .installed, row.error ?? "")
+        XCTAssertEqual(clis.adds.count, 1)
+
+        for (entry, action) in [(sameEntry, MCPInstallResult.Action.unchanged), (oldEntry, .failed)] {
+            try setUpOpenCode(usual: plainConfigs(entry)[0], own: nil)
+            try assertOnlyReads(.agent(.opencode), action, entry)
+        }
+    }
+
+    func testOpenCodeConfigFileThatIsTheUsualOne() throws {
+        try setUpOpenCode(["opencode.json": plainConfigs(sameEntry)[0]])
+        environment["OPENCODE_CONFIG"] = usualOpenCodeFile.path
+        try assertOnlyReads(.agent(.opencode), .unchanged, "same entry")
+        // A file read twice would list its entry twice, and uninstall would tell the user to delete it twice.
+        XCTAssertEqual(try installer().opencodeEntries(of: .agent(.opencode)).count, 1)
+        // The same file under another spelling is still one file.
+        environment["OPENCODE_CONFIG"] = usualOpenCodeFile.deletingLastPathComponent().path + "/./opencode.json"
+        XCTAssertEqual(try installer().opencodeEntries(of: .agent(.opencode)).count, 1)
+        // So is one in the usual directory under another spelling.
+        environment["OPENCODE_CONFIG"] = nil
+        environment["OPENCODE_CONFIG_DIR"] = usualOpenCodeFile.deletingLastPathComponent().path + "/."
+        XCTAssertEqual(try installer().opencodeEntries(of: .agent(.opencode)).count, 1)
+
+        try setUpOpenCode(["opencode.json": #"{"mcp": {"#])
+        environment["OPENCODE_CONFIG"] = usualOpenCodeFile.path
+        let error = try XCTUnwrap(try install(.agent(.opencode)).error)
+        XCTAssertEqual(error.components(separatedBy: usualOpenCodeFile.path).count, 2, "not named once: \(error)")
+        XCTAssertEqual(clis.adds, [])
+    }
+
+    func testOpenCodeConfigFileInTheHomeDirectory() throws {
+        try setUpOpenCode([:])
+        environment["OPENCODE_CONFIG"] = "~/my configs/opencode.json"
+        try write(plainConfigs(sameEntry)[0], to: home.appendingPathComponent("my configs/opencode.json"))
+        try assertOnlyReads(.agent(.opencode), .unchanged, "~/")
+    }
+
+    func testOpenCodeConfigFileIsParsedAsTheOthersAre() throws {
+        for config in opencodeConfigs(command: executable) {
+            try setUpOpenCode(own: config)
+            try assertOnlyReads(.agent(.opencode), .unchanged, config)
+        }
+        try setUpOpenCode(own: #"{"mcp": {"#)
+        try assertOnlyReads(.agent(.opencode), .failed, "invalid", errorParts: [ownOpenCodeFile.path])
     }
 }

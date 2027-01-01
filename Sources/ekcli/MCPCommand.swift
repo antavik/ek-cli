@@ -12,7 +12,8 @@ struct MCPCommand: ParsableCommand {
         // The parser would print `ek-cli mcp <subcommand>`, which hides that the command alone is the server.
         usage: """
             ek-cli mcp
-            ek-cli mcp init --agent <agent> ... [--dry-run]
+            ek-cli mcp install --agent <agent> ... [--dry-run]
+            ek-cli mcp uninstall --agent <agent> ... [--dry-run]
             """,
         discussion: """
             An MCP (Model Context Protocol) client is an app such as Claude Desktop or LM \
@@ -20,9 +21,9 @@ struct MCPCommand: ParsableCommand {
             talks to it over standard input and output, so there is nothing to type here. The \
             server stops when the client closes its end.
 
-            To register ek-cli with your client, run `ek-cli mcp init`.
+            To register ek-cli with your client, run `ek-cli mcp install`.
             """,
-        subcommands: [MCPInitCommand.self]
+        subcommands: [MCPInstallCommand.self, MCPUninstallCommand.self]
     )
 
     @Flag(name: .long, help: .hidden)
@@ -41,7 +42,8 @@ struct MCPCommand: ParsableCommand {
         // SIGPIPE needs no handling: the SDK's transport turns it off for its
         // output, and a client that has gone is an error like any other.
         if isatty(STDIN_FILENO) == 1 {
-            Self.complain("This is an MCP server, to be started by an MCP client. Register it with `ek-cli mcp init`.")
+            Self.complain(
+                "This is an MCP server, to be started by an MCP client. Register it with `ek-cli mcp install`.")
         }
         Task {
             do {
@@ -155,10 +157,23 @@ struct MCPCommand: ParsableCommand {
     }
 }
 
-/// `ek-cli mcp init`. It never prompts, which keeps it scriptable.
-struct MCPInitCommand: ParsableCommand {
+extension MCPInstaller {
+    /// For the user's home and environment, registering the ek-cli that is running.
+    fileprivate static func forThisProcess() -> MCPInstaller {
+        let environment = ProcessInfo.processInfo.environment
+        return MCPInstaller(
+            home: homeDirectory(in: environment), environment: environment,
+            executable: registeredPath(
+                executablePath: MCPCommand.executable.path,
+                workingDirectory: FileManager.default.currentDirectoryPath),
+            run: { ProcessRunner.run($0, arguments: $1, timeout: 30) })
+    }
+}
+
+/// `ek-cli mcp install`. It never prompts, which keeps it scriptable.
+struct MCPInstallCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "init",
+        commandName: "install",
         abstract: "Register ek-cli as an MCP server with AI apps and coding agents.",
         discussion: """
             Registers the path of this ek-cli, with the argument mcp, for your user account. \
@@ -190,24 +205,64 @@ struct MCPInitCommand: ParsableCommand {
     @OptionGroup var outputFormat: OutputFormatOptions
 
     func run() throws {
-        // `$HOME` as in `InitCommand`: it is the home the clients will use.
-        let environment = ProcessInfo.processInfo.environment
-        let home =
-            environment["HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-            ?? FileManager.default.homeDirectoryForCurrentUser
-        let installer = MCPInstaller(
-            home: home, environment: environment,
-            executable: MCPInstaller.registeredPath(
-                executablePath: MCPCommand.executable.path,
-                workingDirectory: FileManager.default.currentDirectoryPath),
-            run: { ProcessRunner.run($0, arguments: $1, timeout: 30) })
-
+        let installer = MCPInstaller.forThisProcess()
         guard !clients.isEmpty else {
             throw failure(installer.clientRequiredMessage(dryRun: dryRun), format: outputFormat.format)
         }
         let results = installer.install(
             clients: MCPClientSelection.resolve(clients), onlyDetected: clients.contains(.all), dryRun: dryRun)
         print(MCPInstaller.output(results, dryRun: dryRun).format(outputFormat.format))
+        if results.contains(where: { $0.action == .failed }) {
+            throw ExitCode.failure
+        }
+    }
+}
+
+/// `ek-cli mcp uninstall`. Like `mcp install` it never prompts; `--dry-run` is the way to look first.
+struct MCPUninstallCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "uninstall",
+        abstract: "Remove ek-cli's MCP server entry from AI apps and coding agents.",
+        discussion: """
+            Each client is changed only when --agent names it. Without --agent nothing is \
+            changed, and the error gives the command that shows where ek-cli is registered. \
+            --agent all looks at every supported client, installed or not. It does not ask for \
+            confirmation: use --dry-run to look first. Does not request Calendar or Reminders \
+            access. Restart the app afterwards to unload the server.
+
+            Only an entry named ek-cli that starts an ek-cli as an MCP server is removed. \
+            Anything else under that name is left as it is, and its row fails and says how to \
+            remove it by hand.
+
+            Claude Desktop, LM Studio, Pi and Antigravity have a JSON config file, which is \
+            backed up beside itself before it is changed (backupPath in the row). Claude Code \
+            and Codex are changed through their own programs, claude and codex. OpenCode has no \
+            command to remove a server, and ek-cli does not rewrite its config: if it has an \
+            entry, the row fails and names what to delete by hand, and in which file.
+            """
+    )
+
+    @Option(
+        name: .customLong("agent"),
+        help: ArgumentHelp(
+            "Client to remove ek-cli from. Repeat for several, or pass 'all' for every supported client. Nothing is removed without it.",
+            valueName: "agent")
+    )
+    var clients: [MCPClientSelection] = []
+
+    @Flag(name: .long, help: "Report what would be removed without changing anything.")
+    var dryRun: Bool = false
+
+    @OptionGroup var outputFormat: OutputFormatOptions
+
+    func run() throws {
+        let installer = MCPInstaller.forThisProcess()
+        guard !clients.isEmpty else {
+            throw failure(installer.clientRequiredForUninstallMessage(), format: outputFormat.format)
+        }
+        let results = installer.uninstall(
+            clients: MCPClientSelection.resolve(clients), lenient: clients.contains(.all), dryRun: dryRun)
+        print(MCPInstaller.uninstallOutput(results, dryRun: dryRun).format(outputFormat.format))
         if results.contains(where: { $0.action == .failed }) {
             throw ExitCode.failure
         }

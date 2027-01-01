@@ -44,6 +44,18 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(reached.map { $0.joined(separator: "_") }.sorted(), exposedCommands().map(\.name).sorted())
     }
 
+    /// Setup changes the user's agents and clients, which no client may ask for. Checked by name, so a renamed setup
+    /// command that slips past the filter is named here.
+    func testNoToolSetsEkcliUp() throws {
+        let names = try commandTools().map(\.tool.name)
+        XCTAssertFalse(names.isEmpty, "no tools; the check would pass vacuously")
+        let setup = names.filter {
+            ["install", "uninstall", "init"].contains($0) || $0.hasPrefix("install_")
+                || $0.hasPrefix("uninstall_") || $0.hasPrefix("mcp_")
+        }
+        XCTAssertEqual(setup, [])
+    }
+
     /// Not derived from the verbs: a client may run a read-only tool without asking, so a new name is a decision.
     func testExactlyTheReadingToolsAreMarkedReadOnly() throws {
         let readOnly: Set = [
@@ -197,7 +209,7 @@ final class MCPToolsTests: XCTestCase {
     private func exposedCommands() -> [(name: String, type: ParsableCommand.Type)] {
         leafCommands(under: Ekcli.self).compactMap { command in
             let words = command.path.components(separatedBy: " ")
-            guard words[0] != "init", words[0] != "mcp" else { return nil }
+            guard !["install", "uninstall", "mcp"].contains(words[0]) else { return nil }
             guard !["today", "tomorrow", "reminder complete"].contains(command.path) else { return nil }
             return (name: words.joined(separator: "_"), type: command.type)
         }

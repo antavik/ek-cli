@@ -17,8 +17,8 @@ final class OutputNeutralisationTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func events(_ rows: [[String: Any]]) -> JSONOutput {
-        JSONOutput.success(["events": rows])
+    private func events(_ rows: [[String: Any]]) -> CommandOutput {
+        CommandOutput.success(["events": rows])
     }
 
     private func scalars(_ s: String) -> [UInt32] {

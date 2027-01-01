@@ -51,14 +51,14 @@ private func rejectTitleClash(
 }
 
 /// Prints a command's result and fails the command if it's an error, so the exit code agrees with its `status`.
-private func emit(_ result: JSONOutput, format: OutputFormat) throws {
+private func emit(_ result: CommandOutput, format: OutputFormat) throws {
     result.write(format)
     if result.isError { throw ExitCode.failure }
 }
 
 /// Prints `message` as the error payload and returns the failure to throw: `throw failure(...)` keeps the exit visible.
 func failure(_ message: String, format: OutputFormat) -> ExitCode {
-    JSONOutput.error(message).write(format)
+    CommandOutput.error(message).write(format)
     return .failure
 }
 
@@ -244,6 +244,35 @@ private let eventSearchHelp: ArgumentHelp = """
 private let dryRunHelp: ArgumentHelp =
     "Show what would be deleted without deleting anything. Can't be combined with --fields."
 
+private let deleteYesHelp: ArgumentHelp = """
+    Delete without asking in the terminal. Required when there is no terminal, unless --dry-run is given.
+    """
+
+private let deleteDiscussion =
+    "Asks in the terminal first; --yes deletes without asking. Use --dry-run to see what would be deleted."
+
+/// How a delete command goes about it (see `DeleteGuard`). Called before access is requested, so a delete nobody can
+/// confirm never triggers a permission prompt either.
+///
+/// Both ends must be a terminal: the question is shown on stderr, since stdout has only the result, and answered on
+/// stdin.
+private func deleteMode(
+    _ kind: DeleteGuard.Kind, yes: Bool, dryRun: Bool, format: OutputFormat
+) throws -> DeleteMode {
+    let interactive = isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1
+    let mode = DeleteGuard.mode(yes: yes, dryRun: dryRun, interactive: interactive) { prompt in
+        // Keys pressed before the question was on the screen are no answer to it.
+        tcflush(STDIN_FILENO, TCIFLUSH)
+        FileHandle.standardError.write(Data(prompt.utf8))
+        let answer = readLine()
+        // At the end of the input nobody pressed Return, and the result would go on the line of the question.
+        if answer == nil { FileHandle.standardError.write(Data("\n".utf8)) }
+        return DeleteGuard.isYes(answer)
+    }
+    guard let mode else { throw failure(DeleteGuard.refusal(kind), format: format) }
+    return mode
+}
+
 private let occurrenceHelp: ArgumentHelp = """
     For a recurring event, which occurrence: its start time (the startDate shown by event list) \
     or its occurrenceDate. Every occurrence shares one ID.
@@ -265,7 +294,8 @@ struct Ekcli: ParsableCommand {
         // Written once, in the Info.plist linked into the program: dist.sh stamps a release's version there.
         version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
         subcommands: [
-            EventCmd.self, ReminderCmd.self, CalendarCmd.self, Alias.self, InitCommand.self, MCPCommand.self,
+            EventCmd.self, ReminderCmd.self, CalendarCmd.self, Alias.self, InstallCommand.self,
+            UninstallCommand.self, MCPCommand.self,
         ],
         // The parser appends "SUBCOMMANDS" to the name in help.
         groupedSubcommands: [
@@ -293,7 +323,14 @@ struct Ekcli: ParsableCommand {
         "calendar create": "calendar add",
     ]
 
-    /// The error for a command line that starts with a 1.x path, or nil. `arguments` is argv without the program name.
+    /// The 2.0 names of commands that have another name since 2.1 -> the new name, both without the program name.
+    static let renamedCommands: [String: String] = [
+        "init": "install",
+        "mcp init": "mcp install",
+    ]
+
+    /// The error for a command line that starts with a 1.x path or a renamed 2.0 one, or nil. `arguments` is argv
+    /// without the program name.
     static func movedError(for arguments: [String]) -> ValidationError? {
         let candidates = [arguments.prefix(2).joined(separator: " ")] + arguments.prefix(1)
         for old in candidates {
@@ -302,11 +339,14 @@ struct Ekcli: ParsableCommand {
                     "`ekctl \(old)` is now `ek-cli \(new)`. Other defaults changed in 2.0 too: "
                         + "see \"Coming from ekctl\" in the README.")
             }
+            if let new = renamedCommands[old] {
+                return ValidationError("`ek-cli \(old)` is now `ek-cli \(new)`.")
+            }
         }
         return nil
     }
 
-    /// Checked before parsing: the parser doesn't know the 1.x verbs, so it can only name the first thing it didn't
+    /// Checked before parsing: the parser doesn't know the old names, so it can only name the first thing it didn't
     /// expect, which for a 1.x line with flags is the flag.
     static func main() {
         if let error = movedError(for: Array(CommandLine.arguments.dropFirst())) {
@@ -945,11 +985,11 @@ struct UpdateCalendar: ParsableCommand {
 struct DeleteCalendar: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "delete",
-        abstract: "Delete a calendar and everything in it (requires --yes).",
+        abstract: "Delete a calendar and everything in it, after asking.",
         discussion: """
             Deleting a calendar also deletes every event or reminder in it and \
-            can't be undone, so the command refuses unless --yes is given. \
-            Preview with --dry-run first.
+            can't be undone. The command asks in the terminal first; --yes \
+            deletes without asking. Preview with --dry-run.
 
             Examples:
               ek-cli calendar delete CALENDAR_ID --dry-run
@@ -960,7 +1000,7 @@ struct DeleteCalendar: ParsableCommand {
     @Argument(help: "Calendar ID to delete.")
     var calendarID: String
 
-    @Flag(name: .long, help: "Confirm the deletion. Required unless --dry-run is given.")
+    @Flag(name: .long, help: deleteYesHelp)
     var yes = false
 
     @Flag(name: .long, help: dryRunHelp)
@@ -974,16 +1014,13 @@ struct DeleteCalendar: ParsableCommand {
     }
 
     func run() throws {
-        // Refuse before touching EventKit, so an unconfirmed delete never triggers a permission prompt either.
-        if let refusal = DeleteGuard.calendarDeleteRefusal(yes: yes, dryRun: dryRun) {
-            throw failure(refusal, format: outputFormat.format)
-        }
+        let mode = try deleteMode(.calendar, yes: yes, dryRun: dryRun, format: outputFormat.format)
         let resolvedID = try resolveAliasOption(calendarID, format: outputFormat.format)
         let manager = EventKitManager(output: outputFormat, fields: selection.fields)
         try manager.requestAccess(.all, format: outputFormat.format)
         // The one place a wrong calendar can't be put right again.
         try rejectTitleClash(of: calendarID, resolvedTo: resolvedID, in: .all, manager, format: outputFormat.format)
-        let result = manager.deleteCalendar(calendarID: resolvedID, dryRun: dryRun)
+        let result = manager.deleteCalendar(calendarID: resolvedID, mode: mode)
         try emit(result, format: outputFormat.format)
     }
 }
@@ -993,8 +1030,8 @@ struct DeleteCalendar: ParsableCommand {
 struct DeleteEvent: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "delete",
-        abstract: "Delete a calendar event.",
-        discussion: "Use --dry-run first to see what would be deleted."
+        abstract: "Delete a calendar event, after asking.",
+        discussion: deleteDiscussion
     )
 
     @Argument(help: "The event ID to delete.")
@@ -1005,6 +1042,9 @@ struct DeleteEvent: ParsableCommand {
 
     @Option(name: .long, help: spanHelp)
     var span: EventSpan = .this
+
+    @Flag(name: .long, help: deleteYesHelp)
+    var yes = false
 
     @Flag(name: .long, help: dryRunHelp)
     var dryRun = false
@@ -1019,11 +1059,12 @@ struct DeleteEvent: ParsableCommand {
 
     func run() throws {
         let occurrenceDate = try parseOccurrenceOption(occurrence, format: outputFormat.format)
+        let mode = try deleteMode(.event, yes: yes, dryRun: dryRun, format: outputFormat.format)
         let manager = EventKitManager(
             output: outputFormat, include: detail.include, fields: selection.fields)
         try manager.requestAccess(.events, format: outputFormat.format)
         let result = manager.deleteEvent(
-            eventID: eventID, occurrence: occurrenceDate, span: span, dryRun: dryRun)
+            eventID: eventID, occurrence: occurrenceDate, span: span, mode: mode)
         try emit(result, format: outputFormat.format)
     }
 }
@@ -1031,12 +1072,15 @@ struct DeleteEvent: ParsableCommand {
 struct DeleteReminder: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "delete",
-        abstract: "Delete a reminder.",
-        discussion: "Use --dry-run first to see what would be deleted."
+        abstract: "Delete a reminder, after asking.",
+        discussion: deleteDiscussion
     )
 
     @Argument(help: "The reminder ID to delete.")
     var reminderID: String
+
+    @Flag(name: .long, help: deleteYesHelp)
+    var yes = false
 
     @Flag(name: .long, help: dryRunHelp)
     var dryRun = false
@@ -1050,10 +1094,11 @@ struct DeleteReminder: ParsableCommand {
     }
 
     func run() throws {
+        let mode = try deleteMode(.reminder, yes: yes, dryRun: dryRun, format: outputFormat.format)
         let manager = EventKitManager(
             output: outputFormat, include: detail.include, fields: selection.fields)
         try manager.requestAccess(.reminders, format: outputFormat.format)
-        let result = manager.deleteReminder(reminderID: reminderID, dryRun: dryRun)
+        let result = manager.deleteReminder(reminderID: reminderID, mode: mode)
         try emit(result, format: outputFormat.format)
     }
 }
@@ -1109,7 +1154,7 @@ struct AliasSet: ParsableCommand {
         do {
             try ConfigManager.setAlias(name: name, id: id)
             print(
-                JSONOutput.success([
+                CommandOutput.success([
                     "status": "success",
                     "message": "Alias '\(name)' set successfully",
                     "alias": [
@@ -1139,7 +1184,7 @@ struct AliasRemove: ParsableCommand {
             let removed = try ConfigManager.removeAlias(name: name)
             if removed {
                 print(
-                    JSONOutput.success([
+                    CommandOutput.success([
                         "status": "success",
                         "message": "Alias '\(name)' removed successfully",
                     ]).format(outputFormat.format))
@@ -1174,7 +1219,7 @@ struct AliasList: ParsableCommand {
         }
 
         print(
-            JSONOutput.success([
+            CommandOutput.success([
                 "aliases": aliasList,
                 "count": aliasList.count,
                 "configPath": ConfigManager.configPath(),

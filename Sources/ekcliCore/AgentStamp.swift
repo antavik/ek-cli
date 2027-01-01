@@ -5,11 +5,11 @@ import Foundation
 ///
 /// It is a trace for the owner, not proof: anyone who can write the notes can write such a line too.
 public struct AgentStamp {
-    /// `By agent 2026-12-25T23:59:59Z`: ISO 8601, in UTC, to the second.
+    /// `@ agent 2026-12-25T23:59:59Z`: ISO 8601, in UTC, to the second.
     public let line: String
 
     public init(at date: Date = Date()) {
-        line = "By agent \(date.formatted(.iso8601))"
+        line = "@ agent \(date.formatted(.iso8601))"
     }
 
     /// The notes to write, or nil to leave them as they are: `new`, and with a stamp its line after `new`, or else

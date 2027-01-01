@@ -15,7 +15,9 @@ struct Refusal: CustomTestStringConvertible, Sendable {
     private static let newEvent = ["event", "add", "--calendar", "no-such-calendar", "--title", "t"]
 
     static let all: [Refusal] = [
-        // The one that guards a whole calendar: no `--yes`, no delete.
+        // Nobody at a terminal to ask (these runs have none), and no `--yes`: no delete.
+        Refusal(arguments: ["event", "delete", "no-such-event"], phrase: "pass --yes to delete"),
+        Refusal(arguments: ["reminder", "delete", "no-such-reminder"], phrase: "pass --yes to delete"),
         Refusal(arguments: ["calendar", "delete", "no-such-calendar"], phrase: "pass --yes to delete"),
         Refusal(arguments: newEvent + ["--start", "garbage", "--end", "10am"], phrase: "Invalid --start date format"),
         Refusal(

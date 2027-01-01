@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import XCTest
+import ekcliCore
 
 @testable import ekcli
 
@@ -41,6 +42,12 @@ let movedCommandPaths: [String: String] = [
     "calendar create": "calendar add",
 ]
 
+/// The 2.0 command paths renamed since, old -> new. Written out here for the same reason.
+let renamedCommandPaths: [String: String] = [
+    "init": "install",
+    "mcp init": "mcp install",
+]
+
 /// The `ek-cli` built together with the tests, next to their bundle.
 let builtProgram = Bundle(for: CommandTreeTests.self).bundleURL
     .deletingLastPathComponent()
@@ -76,8 +83,10 @@ final class CommandTreeTests: XCTestCase {
             "tomorrow": "Tomorrow",
             "next": "Next",
             "free": "Free",
-            "init": "InitCommand",
-            "mcp init": "MCPInitCommand",
+            "install": "InstallCommand",
+            "uninstall": "UninstallCommand",
+            "mcp install": "MCPInstallCommand",
+            "mcp uninstall": "MCPUninstallCommand",
         ]
         let leaves = leafCommands(under: Ekcli.self).map { ($0.path, String(describing: $0.type)) }
         let actual = Dictionary(leaves, uniquingKeysWith: { "\($0) and \($1)" })
@@ -98,10 +107,22 @@ final class CommandTreeTests: XCTestCase {
     }
 
     /// `ek-cli mcp` runs by itself although it has a subcommand, which the tree of leaves above doesn't show.
-    func testMCPServesByItselfAndHasInit() throws {
+    func testMCPServesByItselfAndHasInstall() throws {
         XCTAssertTrue(try Ekcli.parseAsRoot(["mcp"]) is MCPCommand)
-        XCTAssertTrue(
-            try Ekcli.parseAsRoot(["mcp", "init", "--agent", "claude-desktop", "--dry-run"]) is MCPInitCommand)
+        let install = try Ekcli.parseAsRoot(["mcp", "install", "--agent", "claude-desktop", "--dry-run"])
+        XCTAssertEqual(String(describing: type(of: install)), "MCPInstallCommand")
+    }
+
+    func testUninstallTakesAnAgentAndADryRun() throws {
+        let uninstall = try Ekcli.parseAsRoot(["uninstall", "--agent", "claude", "--dry-run"])
+        XCTAssertEqual(String(describing: type(of: uninstall)), "UninstallCommand")
+        XCTAssertNoThrow(
+            try Ekcli.parseAsRoot(["uninstall", "--agent", "claude", "--scope", "project", "--dry-run"]))
+    }
+
+    func testMCPUninstallTakesAnAgentAndADryRun() throws {
+        let uninstall = try Ekcli.parseAsRoot(["mcp", "uninstall", "--agent", "claude-desktop", "--dry-run"])
+        XCTAssertEqual(String(describing: type(of: uninstall)), "MCPUninstallCommand")
     }
 
     // MARK: - Root help
@@ -111,7 +132,7 @@ final class CommandTreeTests: XCTestCase {
         let configuration = Ekcli.configuration
         XCTAssertEqual(
             configuration.ungroupedSubcommands.map { $0._commandName },
-            ["event", "reminder", "calendar", "alias", "init", "mcp"])
+            ["event", "reminder", "calendar", "alias", "install", "uninstall", "mcp"])
         XCTAssertEqual(configuration.groupedSubcommands.map(\.name), ["Event shortcut"])
         XCTAssertEqual(
             configuration.groupedSubcommands.flatMap(\.subcommands).map { $0._commandName },
@@ -171,6 +192,11 @@ final class CommandTreeTests: XCTestCase {
             ["alias", "list"],
             ["list"],
             ["help", "event"],
+            ["install", "--agent", "claude"],
+            ["uninstall"],
+            ["mcp", "install", "--dry-run"],
+            ["mcp", "uninstall"],
+            ["mcp"],
         ]
         for arguments in commandLines {
             if let error = Ekcli.movedError(for: arguments) {
@@ -201,9 +227,60 @@ final class CommandTreeTests: XCTestCase {
             "stderr doesn't carry the hint:\n\(complaint)")
     }
 
+    // MARK: - Renamed 2.0 paths
+
+    func testRenamedCommandsTableIsComplete() {
+        XCTAssertEqual(Ekcli.renamedCommands, renamedCommandPaths)
+    }
+
+    /// These were ek-cli's own names, so the hint says nothing about ekctl or about moving from it.
+    func testEveryRenamedPathIsAnsweredWithItsNewPath() {
+        for (old, new) in renamedCommandPaths {
+            let words = old.components(separatedBy: " ")
+            for arguments in [words, words + ["--agent", "claude"], words + ["--dry-run"]] {
+                guard let error = Ekcli.movedError(for: arguments) else {
+                    XCTFail("no hint for \(arguments)")
+                    continue
+                }
+                // The whole message: nothing about ekctl or the README belongs in it.
+                XCTAssertEqual(Ekcli.message(for: error), "`ek-cli \(old)` is now `ek-cli \(new)`.", "\(arguments)")
+                XCTAssertEqual(Ekcli.exitCode(for: error).rawValue, 64, "\(arguments)")
+            }
+        }
+    }
+
+    func testRenamedCommandsPointAtCommandsThatExist() {
+        let paths = Set(leafCommands(under: Ekcli.self).map(\.path))
+        for (old, new) in renamedCommandPaths {
+            XCTAssertTrue(paths.contains(new), "'\(old)' points at '\(new)', which is not a command")
+            XCTAssertFalse(paths.contains(old), "'\(old)' is listed as renamed but is still a command")
+        }
+    }
+
+    /// As above, shown by the program itself. The home is a temp one: a program without the hint would install there.
+    func testProgramAnswersARenamedPathWithTheHint() throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ek-cli-renamed-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+
+        let result = try XCTUnwrap(
+            ProcessRunner.run(
+                builtProgram, arguments: ["init", "--agent", "claude"],
+                environment: ["HOME": home.path, "CFFIXED_USER_HOME": home.path, "PATH": home.path], timeout: 30),
+            "didn't start, or didn't end in time")
+        let complaint = try XCTUnwrap(String(bytes: result.stderr, encoding: .utf8))
+
+        XCTAssertEqual(result.status, 64)
+        XCTAssertTrue(result.stdout.isEmpty, "nothing belongs on stdout")
+        XCTAssertTrue(
+            complaint.contains("`ek-cli init` is now `ek-cli install`."),
+            "stderr doesn't carry the hint:\n\(complaint)")
+    }
+
     // MARK: - Stale paths in the sources
 
-    /// Error messages, help and comments that name a 1.x path send people (and
+    /// Error messages, help and comments that name an old path send people (and
     /// agents, which paste the suggestion) to a command that is gone.
     func testSourcesNameNoOldCommandPath() throws {
         let sources = URL(fileURLWithPath: #filePath)
@@ -240,6 +317,9 @@ final class CommandTreeTests: XCTestCase {
             "ek-cli calendar create --title X",
             "ek-cli events --calendar work",
             "ekctl events --calendar work",
+            "Run `ek-cli init --agent claude`",
+            "register it with `ek-cli mcp init`",
+            "see `mcp init` for that",
         ]
         for sample in stale {
             XCTAssertEqual(try oldPathMentions(in: sample).count, 1, "should be flagged once: \(sample)")
@@ -255,14 +335,22 @@ final class CommandTreeTests: XCTestCase {
             "func createCalendar(title: String)",
             "`ek-cli event list` and `calendar add`",
             "ek-cli event list --calendar work",
+            "\"init\": \"install\",",
+            "\"mcp init\": \"mcp install\",",
+            "`ek-cli install` and `ek-cli mcp install`",
+            "a bare `init` is the Swift initializer",
+            "self.init(rawValue:)",
+            "\"`ek-cli \\(old)` is now `ek-cli \\(new)`.\"",
         ]
         for sample in fine {
             XCTAssertEqual(try oldPathMentions(in: sample), [], "should not be flagged: \(sample)")
         }
     }
+}
 
-    // MARK: - Helpers
+// MARK: - Helpers
 
+extension CommandTreeTests {
     private func describe(_ commands: [String: String]) -> String {
         commands.map { "\($0.key) -> \($0.value)" }.sorted().joined(separator: ", ")
     }
@@ -275,8 +363,10 @@ final class CommandTreeTests: XCTestCase {
             .joined(separator: " ")
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
 
-        let twoWord = movedCommandPaths.keys.filter { $0.contains(" ") }.sorted()
-        let oneWord = movedCommandPaths.keys.filter { !$0.contains(" ") }.sorted()
+        let oldPaths = Array(movedCommandPaths.keys) + Array(renamedCommandPaths.keys)
+        let twoWord = oldPaths.filter { $0.contains(" ") }.sorted()
+        // Not after a backtick alone: `init` is also the Swift initializer.
+        let oneWord = oldPaths.filter { !$0.contains(" ") }.sorted()
         let listPaths = twoWord.filter { $0.hasPrefix("list ") }
         let pattern = [
             "(?:(?:ek-cli|ekctl) |`)(?:\(twoWord.joined(separator: "|")))",

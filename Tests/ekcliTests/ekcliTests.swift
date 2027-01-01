@@ -8,11 +8,11 @@ import XCTest
 // MARK: - Tests
 
 /// What `success` and `error` print is pinned by `JSONCompactTests`.
-final class JSONOutputTests: XCTestCase {
+final class CommandOutputTests: XCTestCase {
 
-    /// `init` and `mcp init` report an install that failed this way.
+    /// `install` and `mcp install` report an install that failed this way.
     func testSuccessDoesNotOverwriteExistingStatus() {
-        let output = JSONOutput.success(["status": "custom"])
+        let output = CommandOutput.success(["status": "custom"])
         let dict = output.toDictionary()
         XCTAssertEqual(dict["status"] as? String, "custom")
     }
@@ -36,13 +36,13 @@ final class OutputFormatTests: XCTestCase {
 
     func testCSVUsesTheListAsRows() {
         for key in ["events", "reminders", "calendars", "aliases"] {
-            let output = JSONOutput.success([key: [["id": "1", "title": "Foo"]], "count": 1])
+            let output = CommandOutput.success([key: [["id": "1", "title": "Foo"]], "count": 1])
             XCTAssertEqual(output.format(.csv), "id,title\r\n1,Foo", key)
         }
     }
 
     func testCSVWrapsSingleEventInOneRow() {
-        let output = JSONOutput.success([
+        let output = CommandOutput.success([
             "event": ["id": "1", "title": "Foo"]
         ])
         let lines = output.format(.csv).components(separatedBy: "\r\n")
@@ -62,7 +62,7 @@ final class OutputFormatTests: XCTestCase {
             ]
         ]
         XCTAssertEqual(
-            JSONOutput.success(["events": events]).format(.csv),
+            CommandOutput.success(["events": events]).format(.csv),
             "a.b.c,calendar.id,calendar.title,id\r\ndeep,cal-1,Work,1")
     }
 
@@ -75,7 +75,7 @@ final class OutputFormatTests: XCTestCase {
             ("She said \"hi\"", "\"She said \"\"hi\"\"\""),
         ]
         for (title, cell) in cases {
-            let output = JSONOutput.success(["events": [["title": title]]])
+            let output = CommandOutput.success(["events": [["title": title]]])
             XCTAssertEqual(output.format(.csv), "title\r\n" + cell, title)
         }
     }
@@ -87,7 +87,7 @@ final class OutputFormatTests: XCTestCase {
             ["id": "1", "title": "A"],
             ["id": "2", "title": "B", "extra": "value"],
         ]
-        let output = JSONOutput.success(["events": events])
+        let output = CommandOutput.success(["events": events])
         let lines = output.format(.csv).components(separatedBy: "\r\n")
         XCTAssertEqual(lines[0], "extra,id,title")
         XCTAssertEqual(lines[1], ",1,A")  // first row missing `extra`
@@ -98,12 +98,12 @@ final class OutputFormatTests: XCTestCase {
 
     func testCSVEmptyEventsListProducesEmptyString() {
         let empty: [[String: Any]] = []
-        let output = JSONOutput.success(["events": empty])
+        let output = CommandOutput.success(["events": empty])
         XCTAssertEqual(output.format(.csv), "")
     }
 
     func testCSVErrorResponseProducesSingleRow() {
-        let output = JSONOutput.error("Calendar not found")
+        let output = CommandOutput.error("Calendar not found")
         let csv = output.format(.csv)
         let lines = csv.components(separatedBy: "\r\n")
         XCTAssertEqual(lines.count, 2)
@@ -117,7 +117,7 @@ final class OutputFormatTests: XCTestCase {
     func testCSVRendersNullBoolAndIntegerValues() {
         let events: [[String: Any]] = [["allDay": true, "id": "1", "location": NSNull(), "priority": 5]]
         XCTAssertEqual(
-            JSONOutput.success(["events": events]).format(.csv),
+            CommandOutput.success(["events": events]).format(.csv),
             "allDay,id,location,priority\r\ntrue,1,,5")
     }
 
@@ -135,7 +135,7 @@ final class OutputFormatTests: XCTestCase {
             ]
         ]
         XCTAssertEqual(
-            JSONOutput.success(["events": events]).format(.csv),
+            CommandOutput.success(["events": events]).format(.csv),
             "attendees,availability,id,someFieldAddedInTheFuture\r\n"
                 + "\"[{\"\"name\"\":\"\"Jane\"\"}]\",busy,1,shows up automatically")
     }
@@ -148,12 +148,12 @@ final class OutputFormatTests: XCTestCase {
             ["id": "2", "shinyNewField": "automatic"],
         ]
         XCTAssertEqual(
-            JSONOutput.success(["events": events]).format(.text),
+            CommandOutput.success(["events": events]).format(.text),
             "aaa: 2\ncalendar.title: Work\nzzz: 1\n\nid: 2\nshinyNewField: automatic")
     }
 
     func testTextRendersErrorResponse() {
-        let output = JSONOutput.error("Calendar not found")
+        let output = CommandOutput.error("Calendar not found")
         let text = output.format(.text)
         XCTAssertTrue(text.contains("error: Calendar not found"))
         XCTAssertTrue(text.contains("status: error"))
@@ -161,7 +161,7 @@ final class OutputFormatTests: XCTestCase {
 
     func testTextEmptyListProducesEmpty() {
         let empty: [[String: Any]] = []
-        let output = JSONOutput.success(["events": empty])
+        let output = CommandOutput.success(["events": empty])
         XCTAssertEqual(output.format(.text), "")
     }
 

@@ -91,7 +91,7 @@ public class EventKitManager {
         }
 
         if let failure = AccessOutcome.failure(scope: scope, events: events, reminders: reminders) {
-            print(JSONOutput.error(failure.message).format(format))
+            print(CommandOutput.error(failure.message).format(format))
             throw failure.exitCode
         }
     }
@@ -110,7 +110,7 @@ public class EventKitManager {
             semaphore.signal()
         }
         guard semaphore.wait(timeout: deadline) == .success else {
-            print(JSONOutput.error(AccessOutcome.timedOutMessage).format(format))
+            print(CommandOutput.error(AccessOutcome.timedOutMessage).format(format))
             throw ExitCode.failure
         }
 
@@ -129,14 +129,14 @@ public class EventKitManager {
 
     // MARK: - Calendar Operations
 
-    public func createCalendar(title: String, color: String?) -> JSONOutput {
+    public func createCalendar(title: String, color: String?) -> CommandOutput {
         let sources = eventStore.sources
         guard
             let source = sources.first(where: { $0.sourceType == .calDAV && $0.title == "iCloud" })
                 ?? sources.first(where: { $0.sourceType == .local })
                 ?? sources.first
         else {
-            return JSONOutput.error("No suitable calendar source found")
+            return CommandOutput.error("No suitable calendar source found")
         }
 
         let newCalendar = EKCalendar(for: .event, eventStore: eventStore)
@@ -151,17 +151,17 @@ public class EventKitManager {
 
         do {
             try eventStore.saveCalendar(newCalendar, commit: true)
-            return JSONOutput.success([
+            return CommandOutput.success([
                 "status": "success",
                 "message": "Calendar created successfully",
                 "id": newCalendar.calendarIdentifier,
             ])
         } catch {
-            return JSONOutput.error("Failed to create calendar: \(error.localizedDescription)")
+            return CommandOutput.error("Failed to create calendar: \(error.localizedDescription)")
         }
     }
 
-    public func updateCalendar(calendarID: String, title: String?, color: String?) -> JSONOutput {
+    public func updateCalendar(calendarID: String, title: String?, color: String?) -> CommandOutput {
         guard let calendar = eventStore.calendar(withIdentifier: calendarID) else {
             return Self.calendarNotFound(id: calendarID)
         }
@@ -175,24 +175,26 @@ public class EventKitManager {
 
         do {
             try eventStore.saveCalendar(calendar, commit: true)
-            return JSONOutput.success([
+            return CommandOutput.success([
                 "status": "success",
                 "message": "Calendar updated successfully",
             ])
         } catch {
-            return JSONOutput.error("Failed to update calendar: \(error.localizedDescription)")
+            return CommandOutput.error("Failed to update calendar: \(error.localizedDescription)")
         }
     }
 
-    /// Deletes everything in the calendar too. The CLI gets here only with `--yes` or `--dry-run` (see `DeleteGuard`).
-    public func deleteCalendar(calendarID: String, dryRun: Bool = false) -> JSONOutput {
+    /// Deletes everything in the calendar too, which the prompt and the refusal say (see `DeleteGuard`).
+    public func deleteCalendar(calendarID: String, mode: DeleteMode) -> CommandOutput {
         guard let calendar = eventStore.calendar(withIdentifier: calendarID) else {
-            return Self.calendarNotFound(id: calendarID)
+            return Self.stopped(Self.calendarNotFound(id: calendarID), mode)
         }
-        // Checked in both modes so a preview never promises a delete that would fail.
+        // Checked in every mode so neither a preview nor a question promises a delete that would fail.
         guard !calendar.isImmutable else {
-            return JSONOutput.error(
-                "Calendar '\(calendar.title)' can't be deleted: it is managed by the system or its account.")
+            return Self.stopped(
+                CommandOutput.error(
+                    "Calendar '\(calendar.title)' can't be deleted: it is managed by the system or its account."),
+                mode)
         }
 
         // Rendered before removal: a removed calendar no longer has its fields.
@@ -201,13 +203,26 @@ public class EventKitManager {
             calendar, type: isReminderList ? "reminder" : "event",
             defaultID: defaultCalendarID(forReminders: isReminderList))
 
-        if dryRun {
-            return JSONOutput.success(Self.dryRunPreview(described))
+        if let result = resultInsteadOfDeleting(
+            mode,
+            preview: { CommandOutput.success(Self.dryRunPreview(described)) },
+            prompt: {
+                DeleteGuard.prompt(
+                    .calendar, title: calendar.title,
+                    details: [
+                        ("Type", isReminderList ? "reminder list" : "event calendar"),
+                        ("Source", calendar.source?.title ?? "Unknown"),
+                    ],
+                    warning: DeleteGuard.calendarWarning)
+            },
+            again: { deleteCalendar(calendarID: calendarID, mode: $0) })
+        {
+            return result
         }
 
         do {
             try eventStore.removeCalendar(calendar, commit: true)
-            return JSONOutput.success([
+            return CommandOutput.success([
                 "status": "success",
                 // No title: the record below carries it, where `--fields` can leave it out.
                 "message": "Calendar deleted successfully",
@@ -216,12 +231,12 @@ public class EventKitManager {
                 "deletedCalendar": described,
             ])
         } catch {
-            return JSONOutput.error("Failed to delete calendar: \(error.localizedDescription)")
+            return CommandOutput.error("Failed to delete calendar: \(error.localizedDescription)")
         }
     }
 
     /// `scope` filters even after `requestAccess(scope)`: a store granted in an earlier run still lists its calendars.
-    public func listCalendars(_ scope: AccessScope) -> JSONOutput {
+    public func listCalendars(_ scope: AccessScope) -> CommandOutput {
         var calendars: [[String: Any]] = []
 
         if scope.includesEvents {
@@ -241,7 +256,7 @@ public class EventKitManager {
         if forModel, fields == nil, scope != .all {
             calendars = calendars.map { $0.filter { $0.key != "type" } }
         }
-        return JSONOutput.success(["calendars": calendars])
+        return CommandOutput.success(["calendars": calendars])
     }
 
     /// One calendar as `calendar list` and `calendar delete` report it, cut down to `fields` when given.
@@ -291,7 +306,7 @@ public class EventKitManager {
         availability: AvailabilityFilter? = nil,
         sortedByStartAscending: Bool = false,
         limit: Int? = nil
-    ) -> JSONOutput {
+    ) -> CommandOutput {
         // nil, not an empty array, is EventKit's "all calendars"; an empty selection is an error the CLI catches first.
         var calendars: [EKCalendar]?
         if let calendarIDs = calendarIDs {
@@ -329,7 +344,7 @@ public class EventKitManager {
             listing["searchedFromWeekday"] = Weekdays.name(of: startDate)
             listing["searchedTo"] = rangeEndText(endDate, from: startDate)
         }
-        return JSONOutput.success(listing)
+        return CommandOutput.success(listing)
     }
 
     /// Whether `event` starts inside a range that is searched to `end`. The range ends before that moment, but
@@ -421,12 +436,12 @@ public class EventKitManager {
         roundToMinutes: Int = 0,
         limit: Int? = nil,
         ignoreAllDay: Bool = false
-    ) -> JSONOutput {
+    ) -> CommandOutput {
         var calendars: [EKCalendar]?
         if let calendarIDs = calendarIDs {
             // With no calendars the whole window would read as open, worse than an error: guarded here and in the CLI.
             guard !calendarIDs.isEmpty else {
-                return JSONOutput.error("No calendars given to search for free time.")
+                return CommandOutput.error("No calendars given to search for free time.")
             }
             var selected: [EKCalendar] = []
             for id in calendarIDs {
@@ -437,7 +452,7 @@ public class EventKitManager {
                 }
                 // An ID also finds a Reminders list, which holds no events: the window would be reported as free.
                 guard calendar.allowedEntityTypes.contains(.event) else {
-                    return JSONOutput.error(
+                    return CommandOutput.error(
                         "'\(calendar.title)' is a Reminders list, not an event calendar. "
                             + "Run `ek-cli calendar list` to find an event calendar.")
                 }
@@ -447,7 +462,7 @@ public class EventKitManager {
         } else {
             // An account that has not loaded yet has none, nor has a new login: every window would be reported as open.
             guard !eventStore.calendars(for: .event).isEmpty else {
-                return JSONOutput.error("No event calendars found to search for free time.")
+                return CommandOutput.error("No event calendars found to search for free time.")
             }
         }
 
@@ -482,7 +497,7 @@ public class EventKitManager {
             byAllDay: allDayBusy, from: startDate, to: endDate, workingHours: workingHours, weekdays: weekdays,
             minimumDurationMinutes: durationMinutes, bufferMinutes: bufferMinutes, roundToMinutes: roundToMinutes)
 
-        return JSONOutput.success(
+        return CommandOutput.success(
             [
                 "slots": slotDicts,
                 "count": slotDicts.count,
@@ -577,7 +592,7 @@ public class EventKitManager {
     enum EventLookup {
         case success(EKEvent)
         /// The error response to print, already worded for the user.
-        case failure(JSONOutput)
+        case failure(CommandOutput)
     }
 
     /// Every occurrence of a recurring series shares one identifier, and `event(withIdentifier:)` always answers with
@@ -593,7 +608,7 @@ public class EventKitManager {
         requireOccurrenceForSeries: Bool = false
     ) -> EventLookup {
         guard let event = eventStore.event(withIdentifier: eventID) else {
-            return .failure(JSONOutput.error("Event not found with ID: \(eventID)"))
+            return .failure(CommandOutput.error("Event not found with ID: \(eventID)"))
         }
         let series = EventIdentifiers.seriesID(eventID)
         guard let occurrence = occurrence else {
@@ -603,7 +618,7 @@ public class EventKitManager {
                 && (event.hasRecurrenceRules || event.isDetached)
             {
                 return .failure(
-                    JSONOutput.error(
+                    CommandOutput.error(
                         "'\(event.title ?? "Untitled")' is a recurring event, and every occurrence shares "
                             + "this ID. Pass --occurrence with the occurrence's start time (its startDate in "
                             + "`ek-cli event list`) to choose one, or --span all for the whole series."))
@@ -656,7 +671,7 @@ public class EventKitManager {
         switch candidates.count {
         case 0:
             return .failure(
-                JSONOutput.error(
+                CommandOutput.error(
                     "No occurrence of '\(event.title ?? "Untitled")' starts at "
                         + "\(dateText(occurrence)). Run `ek-cli event list` to see "
                         + "when its occurrences start."))
@@ -668,7 +683,7 @@ public class EventKitManager {
                 "\($0.eventIdentifier ?? "") (starts \(dateText($0.startDate)))"
             }.joined(separator: "; ")
             return .failure(
-                JSONOutput.error(
+                CommandOutput.error(
                     "--occurrence \(dateText(occurrence)) matches "
                         + "\(candidates.count) occurrences of '\(event.title ?? "Untitled")': \(listed). "
                         + "Pass the ID of the one you mean instead (an occurrence moved on its own has an "
@@ -676,10 +691,10 @@ public class EventKitManager {
         }
     }
 
-    public func showEvent(eventID: String, occurrence: Date? = nil) -> JSONOutput {
+    public func showEvent(eventID: String, occurrence: Date? = nil) -> CommandOutput {
         switch resolveEvent(eventID: eventID, occurrence: occurrence) {
         case .failure(let error): return error
-        case .success(let event): return JSONOutput.success(["event": eventToDict(event)])
+        case .success(let event): return CommandOutput.success(["event": eventToDict(event)])
         }
     }
 
@@ -770,7 +785,7 @@ public class EventKitManager {
         recurrence: RecurrenceSpec = RecurrenceSpec(),
         geocodeLocation: Bool,
         stamp: AgentStamp? = nil
-    ) -> JSONOutput {
+    ) -> CommandOutput {
         let addressed: EKEvent
         switch resolveEvent(
             eventID: eventID, occurrence: occurrence, requireOccurrenceForSeries: span != .all)
@@ -791,7 +806,7 @@ public class EventKitManager {
         guard let addressedStart = addressed.startDate, let addressedEnd = addressed.endDate,
             let targetStart = target.startDate, target.endDate != nil
         else {
-            return JSONOutput.error("'\(title)' has no start or end date, so it can't be updated.")
+            return CommandOutput.error("'\(title)' has no start or end date, so it can't be updated.")
         }
 
         // Validate everything that can be refused before changing anything.
@@ -806,7 +821,7 @@ public class EventKitManager {
             if partOfSeries && span != .all
                 && newCalendar?.calendarIdentifier != target.calendar?.calendarIdentifier
             {
-                return JSONOutput.error(
+                return CommandOutput.error(
                     "'\(title)' is part of a recurring series, and EventKit can only move a whole series "
                         + "between calendars. Pass --span all to move every occurrence.")
             }
@@ -819,33 +834,33 @@ public class EventKitManager {
         if !recurrence.isEmpty {
             // With `.thisEvent`, EventKit keeps the series' rule, detaches this one occurrence and reports success.
             if partOfSeries && span == .this {
-                return JSONOutput.error(
+                return CommandOutput.error(
                     "Changing the recurrence of '\(title)' needs --span future (this occurrence onwards) "
                         + "or --span all (the whole series).")
             }
             // EventKit mishandles a `.futureEvents` save of a rule through an occurrence that was edited on its own: it
             // splits the series but leaves the occurrence stranded in the old one.
             if addressed.isDetached && span == .future {
-                return JSONOutput.error(
+                return CommandOutput.error(
                     "This occurrence of '\(title)' was edited on its own, and EventKit can't start a new "
                         + "recurrence from it. Use --span all, or --span future from an occurrence that hasn't "
                         + "been edited.")
             }
             if recurrence.removesRecurrence {
                 guard partOfSeries else {
-                    return JSONOutput.error("'\(title)' doesn't repeat, so there's no recurrence to remove.")
+                    return CommandOutput.error("'\(title)' doesn't repeat, so there's no recurrence to remove.")
                 }
             } else {
                 let rule = recurrence.applying(to: currentRule)
                 guard rule.ekRule != nil else {
-                    return JSONOutput.error(
+                    return CommandOutput.error(
                         "'\(title)' doesn't repeat, so there's no recurrence to change. "
                             + "Pass --recurrence-frequency to make it repeat.")
                 }
                 do {
                     try recurrence.validate(against: rule)
                 } catch {
-                    return JSONOutput.error("\(error)")
+                    return CommandOutput.error("\(error)")
                 }
                 newRule = rule
             }
@@ -853,7 +868,7 @@ public class EventKitManager {
 
         if travelTime != nil && !Self.supportsTravelTime(target) {
             // See `travelTimeKey` for why the guard is not optional.
-            return JSONOutput.error(
+            return CommandOutput.error(
                 "Travel time is not supported by EventKit on this version of macOS; omit --travel-time.")
         }
 
@@ -868,7 +883,7 @@ public class EventKitManager {
         // fetch. Moving a single event fetches nothing, however far it goes.
         let shiftLimit = TimeInterval(DateRanges.maximumDays) * 86_400
         if seriesEdit, abs(startShift?.seconds ?? 0) > shiftLimit || abs(endShift?.seconds ?? 0) > shiftLimit {
-            return JSONOutput.error("--start/--end would move the event more than \(DateRanges.maximumDays) days.")
+            return CommandOutput.error("--start/--end would move the event more than \(DateRanges.maximumDays) days.")
         }
 
         // A rule pinned to particular days keeps generating them: moving a Monday-only series to Tuesday would leave
@@ -901,7 +916,7 @@ public class EventKitManager {
                 ),
             ]
             if let (_, _, flag) = pinned.first(where: { $0.0 && $0.1 }) {
-                return JSONOutput.error(
+                return CommandOutput.error(
                     "This moves '\(title)' to a different day, but its recurrence is pinned to particular "
                         + "days, so EventKit would keep repeating on the old ones. Pass the new days with \(flag) "
                         + "as well, or move it to the same day of the week or month.")
@@ -975,7 +990,7 @@ public class EventKitManager {
         do {
             try eventStore.save(target, span: span == .this ? .thisEvent : .futureEvents)
         } catch {
-            return JSONOutput.error("Failed to update event: \(error.localizedDescription)")
+            return CommandOutput.error("Failed to update event: \(error.localizedDescription)")
         }
 
         // Read everything back from the store from here on: objects fetched before a series save can be stale.
@@ -1123,7 +1138,7 @@ public class EventKitManager {
             }
         }
         if !warnings.isEmpty { payload["warnings"] = warnings }
-        return JSONOutput.success(payload)
+        return CommandOutput.success(payload)
     }
 
     /// The event a span-aware change acts on: the addressed occurrence, or, for `--span all` on a series, the series'
@@ -1134,14 +1149,15 @@ public class EventKitManager {
         guard span == .all && partOfSeries else { return .success(addressed) }
         let series = EventIdentifiers.seriesID(addressed.eventIdentifier ?? "")
         guard let first = eventStore.event(withIdentifier: series) else {
-            return .failure(JSONOutput.error("Couldn't find the series '\(addressed.title ?? "Untitled")' belongs to."))
+            return .failure(
+                CommandOutput.error("Couldn't find the series '\(addressed.title ?? "Untitled")' belongs to."))
         }
         return .success(first)
     }
 
     enum CalendarLookup {
         case success(EKCalendar)
-        case failure(JSONOutput)
+        case failure(CommandOutput)
     }
 
     /// The calendar an option names among those for `entity`: the one with that ID, or else the only one with that
@@ -1163,7 +1179,7 @@ public class EventKitManager {
     ///
     /// `names` are as they were passed and `ids` what each was resolved to, in the same order. `scope` is the kind of
     /// calendar the command works on.
-    public func titleClash(ofAliases names: [String], for ids: [String], in scope: AccessScope) -> JSONOutput? {
+    public func titleClash(ofAliases names: [String], for ids: [String], in scope: AccessScope) -> CommandOutput? {
         guard forModel else { return nil }
         let calendars =
             (scope.includesEvents ? eventStore.calendars(for: .event) : [])
@@ -1171,7 +1187,7 @@ public class EventKitManager {
         return zip(names, ids).lazy.compactMap { self.titleClash(ofAlias: $0, for: $1, among: calendars) }.first
     }
 
-    func titleClash(ofAlias name: String, for id: String, among calendars: [EKCalendar]) -> JSONOutput? {
+    func titleClash(ofAlias name: String, for id: String, among calendars: [EKCalendar]) -> CommandOutput? {
         // A name that came through as it was passed is no alias.
         guard forModel, name != id else { return nil }
         func isTitled(_ title: String) -> (EKCalendar) -> Bool {
@@ -1183,7 +1199,7 @@ public class EventKitManager {
         let others = calendars.filter { $0 !== own && isTitled(name)($0) }
         guard !others.isEmpty else { return nil }
         let choices = others.map { "\($0.calendarIdentifier) (titled '\($0.title)')" }
-        return JSONOutput.error(
+        return CommandOutput.error(
             "'\(name)' is an alias for \(id), and also the title of another calendar or list. "
                 + "Pass the ID of the one you mean: \(id) (the alias), " + choices.joined(separator: ", ") + ".")
     }
@@ -1200,7 +1216,7 @@ public class EventKitManager {
             let choices = titled.map { "\($0.calendarIdentifier) (\($0.source?.title ?? "Unknown"))" }
             let kind = isReminderList ? "reminder lists" : "calendars"
             return .failure(
-                JSONOutput.error(
+                CommandOutput.error(
                     "\(titled.count) \(kind) are titled '\(title)'. Pass the ID of the one you mean: "
                         + choices.joined(separator: ", ") + "."))
         }
@@ -1214,12 +1230,12 @@ public class EventKitManager {
         }
         guard calendar.allowedEntityTypes.contains(.event) else {
             return .failure(
-                JSONOutput.error(
+                CommandOutput.error(
                     "'\(calendar.title)' is a Reminders list, not an event calendar. "
                         + "Run `ek-cli calendar list` to find an event calendar."))
         }
         guard calendar.allowsContentModifications else {
-            return .failure(JSONOutput.error("Calendar '\(calendar.title)' does not allow modifications."))
+            return .failure(CommandOutput.error("Calendar '\(calendar.title)' does not allow modifications."))
         }
         return .success(calendar)
     }
@@ -1240,7 +1256,7 @@ public class EventKitManager {
         availability: AvailabilitySetting? = nil,
         geocodeLocation: Bool,
         stamp: AgentStamp? = nil
-    ) -> JSONOutput {
+    ) -> CommandOutput {
         let calendar: EKCalendar
         if let calendarID = calendarID {
             switch writableEventCalendar(calendarID) {
@@ -1249,12 +1265,12 @@ public class EventKitManager {
             }
         } else {
             guard let defaultCalendar = eventStore.defaultCalendarForNewEvents else {
-                return JSONOutput.error(
+                return CommandOutput.error(
                     "No default calendar is set for new events. Pass --calendar, or pick a default "
                         + "in Calendar > Settings > General.")
             }
             guard defaultCalendar.allowsContentModifications else {
-                return JSONOutput.error(
+                return CommandOutput.error(
                     "The default calendar '\(defaultCalendar.title)' does not allow modifications. "
                         + "Pass --calendar.")
             }
@@ -1298,7 +1314,7 @@ public class EventKitManager {
         // See `travelTimeKey` for the KVC guard.
         if let tTime = travelTime {
             guard Self.supportsTravelTime(event) else {
-                return JSONOutput.error(
+                return CommandOutput.error(
                     "Travel time is not supported by EventKit on this version of macOS; omit --travel-time."
                 )
             }
@@ -1307,25 +1323,25 @@ public class EventKitManager {
 
         do {
             try eventStore.save(event, span: .thisEvent)
-            return JSONOutput.success([
+            return CommandOutput.success([
                 "status": "success",
                 "message": "Event created successfully",
                 "event": eventToDict(event),
             ])
         } catch {
-            return JSONOutput.error("Failed to create event: \(error.localizedDescription)")
+            return CommandOutput.error("Failed to create event: \(error.localizedDescription)")
         }
     }
 
-    /// With `dryRun`, every check still runs but nothing is removed; the result reports what would be.
+    /// For a preview every check still runs but nothing is removed; the result reports what would be.
     public func deleteEvent(
-        eventID: String, occurrence: Date? = nil, span: EventSpan = .this, dryRun: Bool = false
-    ) -> JSONOutput {
+        eventID: String, occurrence: Date? = nil, span: EventSpan = .this, mode: DeleteMode
+    ) -> CommandOutput {
         let addressed: EKEvent
         switch resolveEvent(
             eventID: eventID, occurrence: occurrence, requireOccurrenceForSeries: span != .all)
         {
-        case .failure(let error): return error
+        case .failure(let error): return Self.stopped(error, mode)
         case .success(let event): addressed = event
         }
         let partOfSeries = addressed.hasRecurrenceRules || addressed.isDetached
@@ -1333,35 +1349,26 @@ public class EventKitManager {
 
         let target: EKEvent
         switch seriesTarget(for: addressed, span: span, partOfSeries: partOfSeries) {
-        case .failure(let error): return error
+        case .failure(let error): return Self.stopped(error, mode)
         case .success(let event): target = event
         }
 
+        // The preview and the question are what the user decides by, so both refuse up front; a confirmed delete lets
+        // EventKit decide.
+        if !mode.isConfirmed, let calendar = target.calendar, !calendar.allowsContentModifications {
+            let title = target.title ?? "Untitled"
+            return CommandOutput.error(
+                "Event '\(title)' is in a read-only calendar ('\(calendar.title)') and can't be deleted.")
+        }
+
         let deleted = eventToDict(target)
-        if dryRun {
-            // The preview is what an agent shows the user before asking to
-            // confirm, so it refuses up front; a real delete lets EventKit decide.
-            if let calendar = target.calendar, !calendar.allowsContentModifications {
-                let title = target.title ?? "Untitled"
-                return JSONOutput.error(
-                    "Event '\(title)' is in a read-only calendar ('\(calendar.title)') and can't be deleted.")
-            }
-            var preview = Self.dryRunPreview(deleted)
-            preview["span"] = span.rawValue
-            // `wouldDelete` shows one occurrence; say when more would go.
-            let splitOff =
-                "EventKit can also remove a series split off from this one earlier; "
-                + "a real delete reports that in alsoAffected."
-            switch (span, partOfSeries) {
-            case (.all, true):
-                preview["warnings"] = ["--span all would delete every occurrence of this series. " + splitOff]
-            case (.future, true):
-                preview["warnings"] = [
-                    "--span future would delete this occurrence and every later one. " + splitOff
-                ]
-            default: break
-            }
-            return JSONOutput.success(preview)
+        if let result = resultInsteadOfDeleting(
+            mode,
+            preview: { Self.eventPreview(deleted, span: span, partOfSeries: partOfSeries) },
+            prompt: { Self.eventPrompt(target, span: span, partOfSeries: partOfSeries) },
+            again: { deleteEvent(eventID: eventID, occurrence: occurrence, span: span, mode: $0) })
+        {
+            return result
         }
 
         let message: String
@@ -1375,13 +1382,13 @@ public class EventKitManager {
         let watch = partOfSeries && span != .this
         let windowStart = (target.startDate ?? Date()).addingTimeInterval(-86_400)
         let windowEnd = max(windowStart, Date()).addingTimeInterval(4 * 365 * 86_400)
-        let calendars = [target.calendar].compactMap { $0 }
-        let before = watch ? snapshot(from: windowStart, to: windowEnd, calendars: calendars) : nil
+        let calendarIDs = [target.calendar].compactMap { $0?.calendarIdentifier }
+        let before = watch ? snapshot(from: windowStart, to: windowEnd, calendars: calendars(calendarIDs)) : nil
 
         do {
             try eventStore.remove(target, span: span == .this ? .thisEvent : .futureEvents)
         } catch {
-            return JSONOutput.error("Failed to delete event: \(error.localizedDescription)")
+            return CommandOutput.error("Failed to delete event: \(error.localizedDescription)")
         }
 
         var payload: [String: Any] = [
@@ -1394,21 +1401,65 @@ public class EventKitManager {
         ]
         if let before = before {
             eventStore.reset()
-            let after = snapshot(from: windowStart, to: windowEnd, calendars: calendars)
+            let after = snapshot(from: windowStart, to: windowEnd, calendars: calendars(calendarIDs))
             let affected = sideEffects(before: before, after: after, expected: [seriesID])
             if !affected.isEmpty {
                 payload["alsoAffected"] = affected
                 payload["warnings"] = [Self.sideEffectWarning(affected)].compactMap { $0 }
             }
         }
-        return JSONOutput.success(payload)
+        return CommandOutput.success(payload)
+    }
+
+    /// Said before a delete of more than one occurrence, by the dry run and by the prompt.
+    private static let splitOffWarning =
+        "EventKit can also remove a series split off from this one earlier; "
+        + "the result of the delete then lists it in alsoAffected."
+
+    private static func eventPreview(_ deleted: [String: Any], span: EventSpan, partOfSeries: Bool) -> CommandOutput {
+        var preview = dryRunPreview(deleted)
+        preview["span"] = span.rawValue
+        // `wouldDelete` shows one occurrence; say when more would go.
+        switch (span, partOfSeries) {
+        case (.all, true):
+            preview["warnings"] = ["--span all would delete every occurrence of this series. " + splitOffWarning]
+        case (.future, true):
+            preview["warnings"] = ["--span future would delete this occurrence and every later one. " + splitOffWarning]
+        default: break
+        }
+        return CommandOutput.success(preview)
+    }
+
+    /// `event` is the one `seriesTarget` gives: for the whole series its first occurrence, and labelled so.
+    private static func eventPrompt(_ event: EKEvent, span: EventSpan, partOfSeries: Bool) -> String {
+        var details: [(label: String, value: String)] = []
+        if let start = event.startDate {
+            let when = DeleteGuard.when(
+                start: start, end: event.endDate ?? start, allDay: event.isAllDay, timeZone: .current, locale: .current)
+            details.append((partOfSeries && span == .all ? "First" : "When", when))
+        }
+        if let calendar = event.calendar {
+            details.append(("Calendar", "\(calendar.title) (\(calendar.source?.title ?? "Unknown"))"))
+        }
+        if partOfSeries {
+            let scope =
+                switch span {
+                case .this: "only this occurrence"
+                case .future: "this occurrence and every later one"
+                case .all: "every occurrence"
+                }
+            details.append(("Scope", scope))
+        }
+        return DeleteGuard.prompt(
+            .event, title: event.title ?? "Untitled", details: details,
+            warning: partOfSeries && span != .this ? splitOffWarning : nil)
     }
 
     // MARK: - Reminder Operations
 
     public func listReminders(
         listID: String, completed: ReminderCompletion, search: String? = nil
-    ) -> JSONOutput {
+    ) -> CommandOutput {
         let calendar: EKCalendar
         switch self.calendar(listID, for: .reminder) {
         case .success(let found): calendar = found
@@ -1438,7 +1489,7 @@ public class EventKitManager {
             semaphore.signal()
         }
         guard semaphore.wait(timeout: Self.answerDeadline()) == .success else {
-            return JSONOutput.error("Reminders did not answer in time. Try again.")
+            return CommandOutput.error("Reminders did not answer in time. Try again.")
         }
 
         reminders = reminders.filter { reminder in
@@ -1447,16 +1498,16 @@ public class EventKitManager {
 
         let reminderDicts = reminders.map { reminderToDict($0) }
 
-        return JSONOutput.success(["reminders": reminderDicts, "count": reminderDicts.count])
+        return CommandOutput.success(["reminders": reminderDicts, "count": reminderDicts.count])
     }
 
-    public func showReminder(reminderID: String) -> JSONOutput {
+    public func showReminder(reminderID: String) -> CommandOutput {
         guard let reminder = eventStore.calendarItem(withIdentifier: reminderID) as? EKReminder
         else {
-            return JSONOutput.error("Reminder not found with ID: \(reminderID)")
+            return CommandOutput.error("Reminder not found with ID: \(reminderID)")
         }
 
-        return JSONOutput.success(["reminder": reminderToDict(reminder)])
+        return CommandOutput.success(["reminder": reminderToDict(reminder)])
     }
 
     public func addReminder(
@@ -1466,7 +1517,7 @@ public class EventKitManager {
         priority: Int,
         notes: String?,
         stamp: AgentStamp? = nil
-    ) -> JSONOutput {
+    ) -> CommandOutput {
         let calendar: EKCalendar
         switch self.calendar(listID, for: .reminder) {
         case .success(let found): calendar = found
@@ -1474,7 +1525,7 @@ public class EventKitManager {
         }
 
         guard calendar.allowsContentModifications else {
-            return JSONOutput.error(
+            return CommandOutput.error(
                 "Reminder list '\(calendar.title)' does not allow modifications.")
         }
 
@@ -1497,13 +1548,13 @@ public class EventKitManager {
 
         do {
             try eventStore.save(reminder, commit: true)
-            return JSONOutput.success([
+            return CommandOutput.success([
                 "status": "success",
                 "message": "Reminder created successfully",
                 "reminder": reminderToDict(reminder),
             ])
         } catch {
-            return JSONOutput.error("Failed to create reminder: \(error.localizedDescription)")
+            return CommandOutput.error("Failed to create reminder: \(error.localizedDescription)")
         }
     }
 
@@ -1515,10 +1566,10 @@ public class EventKitManager {
         notes: String?,
         completed: Bool?,
         stamp: AgentStamp? = nil
-    ) -> JSONOutput {
+    ) -> CommandOutput {
         guard let reminder = eventStore.calendarItem(withIdentifier: reminderID) as? EKReminder
         else {
-            return JSONOutput.error("Reminder not found with ID: \(reminderID)")
+            return CommandOutput.error("Reminder not found with ID: \(reminderID)")
         }
 
         if let title = title { reminder.title = title }
@@ -1542,20 +1593,20 @@ public class EventKitManager {
 
         do {
             try eventStore.save(reminder, commit: true)
-            return JSONOutput.success([
+            return CommandOutput.success([
                 "status": "success",
                 "message": "Reminder updated successfully",
                 "reminder": reminderToDict(reminder),
             ])
         } catch {
-            return JSONOutput.error("Failed to update reminder: \(error.localizedDescription)")
+            return CommandOutput.error("Failed to update reminder: \(error.localizedDescription)")
         }
     }
 
-    public func completeReminder(reminderID: String) -> JSONOutput {
+    public func completeReminder(reminderID: String) -> CommandOutput {
         guard let reminder = eventStore.calendarItem(withIdentifier: reminderID) as? EKReminder
         else {
-            return JSONOutput.error("Reminder not found with ID: \(reminderID)")
+            return CommandOutput.error("Reminder not found with ID: \(reminderID)")
         }
 
         reminder.isCompleted = true
@@ -1563,37 +1614,42 @@ public class EventKitManager {
 
         do {
             try eventStore.save(reminder, commit: true)
-            return JSONOutput.success([
+            return CommandOutput.success([
                 "status": "success",
                 "message": "Reminder marked as completed",
                 "reminder": reminderToDict(reminder),
             ])
         } catch {
-            return JSONOutput.error("Failed to complete reminder: \(error.localizedDescription)")
+            return CommandOutput.error("Failed to complete reminder: \(error.localizedDescription)")
         }
     }
 
-    public func deleteReminder(reminderID: String, dryRun: Bool = false) -> JSONOutput {
+    public func deleteReminder(reminderID: String, mode: DeleteMode) -> CommandOutput {
         guard let reminder = eventStore.calendarItem(withIdentifier: reminderID) as? EKReminder
         else {
-            return JSONOutput.error("Reminder not found with ID: \(reminderID)")
+            return Self.stopped(CommandOutput.error("Reminder not found with ID: \(reminderID)"), mode)
+        }
+
+        // Refused up front for the same reason as in `deleteEvent`.
+        if !mode.isConfirmed, let list = reminder.calendar, !list.allowsContentModifications {
+            let title = reminder.title ?? "Untitled"
+            return CommandOutput.error(
+                "Reminder '\(title)' is in a read-only list ('\(list.title)') and can't be deleted.")
         }
 
         let deleted = reminderToDict(reminder)
-
-        if dryRun {
-            // Refused up front for the same reason as in `deleteEvent`.
-            if let list = reminder.calendar, !list.allowsContentModifications {
-                let title = reminder.title ?? "Untitled"
-                return JSONOutput.error(
-                    "Reminder '\(title)' is in a read-only list ('\(list.title)') and can't be deleted.")
-            }
-            return JSONOutput.success(Self.dryRunPreview(deleted))
+        if let result = resultInsteadOfDeleting(
+            mode,
+            preview: { CommandOutput.success(Self.dryRunPreview(deleted)) },
+            prompt: { Self.reminderPrompt(reminder) },
+            again: { deleteReminder(reminderID: reminderID, mode: $0) })
+        {
+            return result
         }
 
         do {
             try eventStore.remove(reminder, commit: true)
-            return JSONOutput.success([
+            return CommandOutput.success([
                 "status": "success",
                 "message": "Reminder deleted successfully",
                 "deletedReminderID": reminderID,
@@ -1601,11 +1657,55 @@ public class EventKitManager {
                 "deletedReminder": deleted,
             ])
         } catch {
-            return JSONOutput.error("Failed to delete reminder: \(error.localizedDescription)")
+            return CommandOutput.error("Failed to delete reminder: \(error.localizedDescription)")
         }
     }
 
+    private static func reminderPrompt(_ reminder: EKReminder) -> String {
+        var details: [(label: String, value: String)] = []
+        if let components = reminder.dueDateComponents, let due = Calendar.current.date(from: components) {
+            // A reminder can be due on a day without a time.
+            let when = DeleteGuard.when(
+                start: due, end: due, allDay: components.hour == nil, timeZone: .current, locale: .current)
+            details.append(("Due", when))
+        }
+        if let list = reminder.calendar { details.append(("List", list.title)) }
+        return DeleteGuard.prompt(.reminder, title: reminder.title ?? "Untitled", details: details)
+    }
+
     // MARK: - Helper Methods
+
+    /// Every delete calls this right before it removes anything, and goes on only when it returns nil: after `--yes`,
+    /// or after a yes to a prompt that still describes the item. Anything else is the result to end with.
+    ///
+    /// After a yes, `again` runs the whole delete a second time on a store read afresh. The question can stay open for
+    /// long, and the item may have been changed or removed on another device meanwhile.
+    private func resultInsteadOfDeleting(
+        _ mode: DeleteMode, preview: () -> CommandOutput, prompt: () -> String, again: (DeleteMode) -> CommandOutput
+    ) -> CommandOutput? {
+        switch mode {
+        case .preview: return preview()
+        case .ask(let ask):
+            let shown = prompt()
+            guard ask(shown) else { return CommandOutput.error("Cancelled: nothing was deleted.") }
+            // Invalidates every object fetched so far: only `again`, which fetches its own, may run after it.
+            eventStore.reset()
+            return again(.confirmed(shown: shown))
+        case .confirmed(let shown):
+            guard let shown, shown != prompt() else { return nil }
+            return CommandOutput.error(
+                "Nothing was deleted: the item changed while the question was open. Run the command again.")
+        }
+    }
+
+    /// The error of a delete that finds its item gone. After a yes it also says that nothing was deleted: the item was
+    /// there when the question was asked.
+    private static func stopped(_ error: CommandOutput, _ mode: DeleteMode) -> CommandOutput {
+        guard case .confirmed(.some) = mode, let reason = error.toDictionary()["error"] as? String else {
+            return error
+        }
+        return CommandOutput.error("Nothing was deleted. \(reason)")
+    }
 
     private static func dryRunPreview(_ wouldDelete: [String: Any]) -> [String: Any] {
         [
@@ -1888,20 +1988,20 @@ public class EventKitManager {
     }
 
     /// For `calendar update` and `calendar delete`, which take no title: a slip renames or deletes a whole calendar.
-    private static func calendarNotFound(id: String) -> JSONOutput {
-        JSONOutput.error(
+    private static func calendarNotFound(id: String) -> CommandOutput {
+        CommandOutput.error(
             "No calendar has the ID or alias '\(id)'. This command takes no title: "
                 + "run `ek-cli calendar list` to find the ID.")
     }
 
     /// Says where the calendars are: a reader that guessed a name sees the ones there are.
-    private static func calendarNotFound(_ name: String) -> JSONOutput {
-        JSONOutput.error(
+    private static func calendarNotFound(_ name: String) -> CommandOutput {
+        CommandOutput.error(
             "No calendar has the ID, alias or title '\(name)'. Run `ek-cli calendar list` to see the calendars.")
     }
 
-    private static func reminderListNotFound(_ name: String) -> JSONOutput {
-        JSONOutput.error(
+    private static func reminderListNotFound(_ name: String) -> CommandOutput {
+        CommandOutput.error(
             "No reminder list has the ID, alias or title '\(name)'. "
                 + "Run `ek-cli calendar list --type reminder` to see the lists.")
     }

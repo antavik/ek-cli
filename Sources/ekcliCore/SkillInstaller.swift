@@ -7,6 +7,10 @@ public struct SkillInstallResult: Equatable, Sendable {
         case unchanged
         case wouldInstall = "would-install"
         case wouldUpdate = "would-update"
+        case uninstalled
+        case wouldUninstall = "would-uninstall"
+        /// Nothing to uninstall: not a failure.
+        case absent
         case failed
     }
 
@@ -15,6 +19,8 @@ public struct SkillInstallResult: Equatable, Sendable {
     public let action: Action
     public let backupPath: String?
     public let error: String?
+    /// What else the user should know about an uninstall. A `var`, so that only uninstall has to pass it.
+    public var note: String?
 
     /// Row for JSON / CSV / text output. Unset keys are omitted, not null, so text shows no empty backup or error line.
     public var dictionary: [String: Any] {
@@ -26,6 +32,7 @@ public struct SkillInstallResult: Equatable, Sendable {
         ]
         if let backupPath { row["backupPath"] = backupPath }
         if let error { row["error"] = error }
+        if let note { row["note"] = note }
         return row
     }
 }
@@ -54,8 +61,8 @@ public struct SkillInstaller {
     public let home: URL
     public let projectDirectory: URL
     public let environment: [String: String]
-    private let now: () -> Date
-    private let fileManager = FileManager.default
+    let now: () -> Date
+    let fileManager = FileManager.default
 
     public init(
         skill: Data = Data(BundledSkill.content.utf8),
@@ -125,7 +132,7 @@ public struct SkillInstaller {
         SkillAgent.allCases.filter(isDetected)
     }
 
-    /// The error for `ek-cli init` without `--agent`. It says what to run, keeping the user's `scope` and `dryRun`.
+    /// The error for `ek-cli install` without `--agent`. It says what to run, keeping the user's `scope` and `dryRun`.
     public func agentRequiredMessage(scope: SkillScope = .user, dryRun: Bool = false) -> String {
         let detected = detectedAgents().map(\.rawValue)
         let found: String
@@ -134,7 +141,7 @@ public struct SkillInstaller {
             found = "No supported coding agents detected (looked for \(looked.joined(separator: ", ")))."
         } else {
             // Only the detected agents: `--agent all` would also create skill folders for agents the user doesn't use.
-            var command = (["ek-cli init"] + detected.map { "--agent \($0)" }).joined(separator: " ")
+            var command = (["ek-cli install"] + detected.map { "--agent \($0)" }).joined(separator: " ")
             if scope == .project { command += " --scope project" }
             if dryRun { command += " --dry-run" }
             found = "Detected on this Mac: \(detected.joined(separator: ", ")). Run `\(command)` to install for them."
@@ -174,7 +181,14 @@ public struct SkillInstaller {
     /// The command's whole JSON payload. `status` is `error` if any agent failed, but every row is still reported.
     public static func output(
         _ results: [SkillInstallResult], scope: SkillScope, dryRun: Bool
-    ) -> JSONOutput {
+    ) -> CommandOutput {
+        output(results, scope: scope, dryRun: dryRun, failure: "Failed to install the skill for")
+    }
+
+    /// `failure` is the error when an agent failed, up to the names of those that did.
+    static func output(
+        _ results: [SkillInstallResult], scope: SkillScope, dryRun: Bool, failure: String
+    ) -> CommandOutput {
         var payload: [String: Any] = [
             "results": results.map(\.dictionary),
             "count": results.count,
@@ -184,11 +198,9 @@ public struct SkillInstaller {
         let failed = results.filter { $0.action == .failed }
         if !failed.isEmpty {
             payload["status"] = "error"
-            payload["error"] =
-                "Failed to install the skill for "
-                + failed.map(\.agent.displayName).joined(separator: ", ")
+            payload["error"] = "\(failure) " + failed.map(\.agent.displayName).joined(separator: ", ")
         }
-        return JSONOutput.success(payload)
+        return CommandOutput.success(payload)
     }
 
     // MARK: - Filesystem
@@ -202,7 +214,7 @@ public struct SkillInstaller {
     ///
     /// At project scope (`within`), the skill must also land inside the project once links are resolved: a repository
     /// can ship `.claude/skills/ek-cli` as a link to anywhere, and following it would let a cloned project make
-    /// `ek-cli init` overwrite another skill in the user's own `~/.claude/skills`.
+    /// `ek-cli install` overwrite another skill in the user's own `~/.claude/skills`.
     private func installFile(
         at file: URL, dryRun: Bool, within root: URL?
     ) throws -> (SkillInstallResult.Action, String?) {
@@ -231,7 +243,7 @@ public struct SkillInstaller {
             throw ConfigFile.InstallError(
                 message:
                     "\(file.path) is a symbolic link; ek-cli won't replace a linked skill. "
-                    + "Update the file it points to, or remove the link and run init again.")
+                    + "Update the file it points to, or remove the link and run install again.")
         case .typeRegular?:
             if try Data(contentsOf: file) == skill { return (.unchanged, nil) }
             isUpdate = true
@@ -259,7 +271,7 @@ public struct SkillInstaller {
     }
 
     /// `url` with links resolved as far as the path exists, and the rest appended unchanged.
-    private func resolvedExistingPrefix(of url: URL) -> String {
+    func resolvedExistingPrefix(of url: URL) -> String {
         var existing = url
         var rest: [String] = []
         while (try? fileManager.attributesOfItem(atPath: existing.path)) == nil {
@@ -275,7 +287,7 @@ public struct SkillInstaller {
 
     /// An agent whose location comes from an environment variable set to a relative path can't be installed for:
     /// installing at the default location instead would report success for a skill the agent never reads.
-    private func checkEnvironment(for agent: SkillAgent, scope: SkillScope) throws {
+    func checkEnvironment(for agent: SkillAgent, scope: SkillScope) throws {
         guard scope == .user else { return }
         let key: String?
         switch agent {

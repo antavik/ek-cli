@@ -255,6 +255,7 @@ final class MCPInstallerCLIClientTests: MCPInstallerTestCase {
         let variables = [
             ("CLAUDE_CONFIG_DIR", "claude"), ("CODEX_HOME", "codex"),
             ("OPENCODE_CONFIG_DIR", "opencode"), ("XDG_CONFIG_HOME", "opencode"),
+            ("OPENCODE_CONFIG", "opencode"),
         ]
         for (variable, program) in variables {
             let client = try XCTUnwrap(clients.first { $0.program == program })
