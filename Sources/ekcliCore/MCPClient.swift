@@ -1,7 +1,7 @@
 import ArgumentParser
 import Foundation
 
-/// An app `ek-cli mcp init` can register the MCP server with: the two desktop apps, and the skill's coding agents.
+/// An app `ek-cli mcp install` can register the MCP server with: the two desktop apps, and the skill's coding agents.
 public enum MCPClient: Hashable, Sendable {
     case claudeDesktop
     case lmStudio
@@ -29,7 +29,7 @@ public enum MCPClient: Hashable, Sendable {
         }
     }
 
-    /// Accepts what `ek-cli init` accepts for an agent, aliases included.
+    /// Accepts what `ek-cli install` accepts for an agent, aliases included.
     public init?(name: String) {
         switch name.lowercased() {
         case Self.claudeDesktop.name: self = .claudeDesktop
@@ -56,7 +56,7 @@ enum ClientProgram: String {
     case claude, codex, opencode
 }
 
-/// One `--agent` value of `ek-cli mcp init`: a specific client, or `all`.
+/// One `--agent` value of `ek-cli mcp install`: a specific client, or `all`.
 public enum MCPClientSelection: ExpressibleByArgument, Equatable, Sendable {
     case all
     case client(MCPClient)

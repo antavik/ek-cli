@@ -4,13 +4,13 @@ There are two ways for an AI agent to use ek-cli. A coding agent that has a shel
 
 ## Agent skill
 
-`ek-cli init` installs a bundled [skill](../skills/ek-cli/SKILL.md) that teaches AI coding agents how to drive ek-cli: finding IDs, recurring-event spans, date formats, and permission prompts. The skill is embedded in the binary, so it works from a bare `/usr/local/bin/ek-cli`.
+`ek-cli install` installs a bundled [skill](../skills/ek-cli/SKILL.md) that teaches AI coding agents how to drive ek-cli: finding IDs, recurring-event spans, date formats, and permission prompts. The skill is embedded in the binary, so it works from a bare `/usr/local/bin/ek-cli`.
 
 ```bash
-ek-cli init --agent claude                   # one agent
-ek-cli init --agent claude --agent codex     # several agents (repeatable)
-ek-cli init --agent all --scope project      # into the current project, to commit
-ek-cli init --agent claude --dry-run         # report what would change, write nothing
+ek-cli install --agent claude                   # one agent
+ek-cli install --agent claude --agent codex     # several agents (repeatable)
+ek-cli install --agent all --scope project      # into the current project, to commit
+ek-cli install --agent claude --dry-run         # report what would change, write nothing
 ```
 
 Without `--agent`, nothing is installed: the error lists the agents detected on this Mac with the command to run for them, or says that none was found. `--agent all` installs for every supported agent, including ones you don't use. It never prompts.
@@ -32,13 +32,13 @@ Start a new agent session afterwards so it picks up the skill.
 
 ## MCP server
 
-`ek-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. An MCP client such as Claude Desktop or LM Studio starts it and calls ek-cli's commands as tools, so an AI model can read and change your calendars and reminders without a shell. You don't run it yourself: `ek-cli mcp init` registers it with your client, and the client starts it when it needs it.
+`ek-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. An MCP client such as Claude Desktop or LM Studio starts it and calls ek-cli's commands as tools, so an AI model can read and change your calendars and reminders without a shell. You don't run it yourself: `ek-cli mcp install` registers it with your client, and the client starts it when it needs it.
 
 ```bash
-ek-cli mcp init --agent claude-desktop                    # one client
-ek-cli mcp init --agent claude-desktop --agent lm-studio  # several (repeatable)
-ek-cli mcp init --agent all                               # every client detected on this Mac
-ek-cli mcp init --agent claude-desktop --dry-run          # report what would change, write nothing
+ek-cli mcp install --agent claude-desktop                    # one client
+ek-cli mcp install --agent claude-desktop --agent lm-studio  # several (repeatable)
+ek-cli mcp install --agent all                               # every client detected on this Mac
+ek-cli mcp install --agent claude-desktop --dry-run          # report what would change, write nothing
 ```
 
 Without `--agent`, nothing is registered: the error lists the clients detected on this Mac with the command to run for them. `--agent all` registers with the detected clients only and reports the others as `skipped`. It never prompts. Restart the client afterwards so it loads the server.
@@ -63,7 +63,7 @@ Each client gets a row in `results` with an `action` of `installed`, `updated`, 
 
 ### Tools
 
-A command is a tool, named after its path: `ek-cli event list` is `event_list`, `ek-cli free` is `free`. Options are properties in snake_case (`--dry-run` is `dry_run`). `init` and `mcp` themselves are not tools, and there is no `format` or `time_format`: a tool answers with the command's JSON in a lighter shape (below). A call that is refused before the command runs, or that the command's argument parser rejects, answers with a plain-text error instead.
+A command is a tool, named after its path: `ek-cli event list` is `event_list`, `ek-cli free` is `free`. Options are properties in snake_case (`--dry-run` is `dry_run`). `install` and `mcp` themselves are not tools, and there is no `format` or `time_format`: a tool answers with the command's JSON in a lighter shape (below). A call that is refused before the command runs, or that the command's argument parser rejects, answers with a plain-text error instead.
 
 There are 15 tools, fewer than there are commands, because a model chooses more surely among fewer. Four tools stand for several commands each:
 

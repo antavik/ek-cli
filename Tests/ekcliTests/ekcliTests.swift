@@ -10,7 +10,7 @@ import XCTest
 /// What `success` and `error` print is pinned by `JSONCompactTests`.
 final class CommandOutputTests: XCTestCase {
 
-    /// `init` and `mcp init` report an install that failed this way.
+    /// `install` and `mcp install` report an install that failed this way.
     func testSuccessDoesNotOverwriteExistingStatus() {
         let output = CommandOutput.success(["status": "custom"])
         let dict = output.toDictionary()

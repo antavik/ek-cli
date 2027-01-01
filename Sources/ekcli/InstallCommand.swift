@@ -2,10 +2,10 @@ import ArgumentParser
 import Foundation
 import ekcliCore
 
-/// `ek-cli init`. It never prompts, which keeps it scriptable.
-struct InitCommand: ParsableCommand {
+/// `ek-cli install`. It never prompts, which keeps it scriptable.
+struct InstallCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "init",
+        commandName: "install",
         abstract: "Install the ek-cli agent skill (SKILL.md) for AI coding agents.",
         discussion: """
             Each agent gets the skill only when --agent names it. Without --agent \

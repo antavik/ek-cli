@@ -138,8 +138,8 @@ IDs come from ek-cli's own output (`id`, `calendar.id`). Every command explains 
 
 ### 🤖 Made for AI agents
 
-- **MCP server.** `ek-cli mcp` is an MCP server for clients such as Claude Desktop and LM Studio: 15 tools with records small enough for a local model. `ek-cli mcp init` registers it.
-- **Agent skill.** `ek-cli init` installs an agent skill for Claude Code, Codex, Pi, Antigravity and OpenCode.
+- **MCP server.** `ek-cli mcp` is an MCP server for clients such as Claude Desktop and LM Studio: 15 tools with records small enough for a local model. `ek-cli mcp install` registers it.
+- **Agent skill.** `ek-cli install` installs an agent skill for Claude Code, Codex, Pi, Antigravity and OpenCode.
 - **Brief records.** Location, notes, attendees and other details come only when `--include` asks for them, and `--fields` cuts a record down to the fields you name.
 - **Calendar text is treated as untrusted.** Output is escaped, and every delete asks first unless `--yes` is given, and takes `--dry-run`. See [Untrusted calendar content](#untrusted-calendar-content).
 - **Agent writes are marked.** What an agent writes through the MCP server is stamped in the notes (`By agent 2026-12-25T23:59:59Z`).
@@ -154,8 +154,8 @@ IDs come from ek-cli's own output (`id`, `calendar.id`). Every command explains 
 | `ek-cli alias set`, `remove`, `list` | Short names for calendars and lists, kept in `~/.config/ek-cli/config.json` |
 | `ek-cli today`, `tomorrow`, `next` | Events today, tomorrow, or the next few from now |
 | `ek-cli free` | Open time slots |
-| `ek-cli init` | Install the agent skill |
-| `ek-cli mcp`, `ek-cli mcp init` | The MCP server, and registering it with a client |
+| `ek-cli install` | Install the agent skill |
+| `ek-cli mcp`, `ek-cli mcp install` | The MCP server, and registering it with a client |
 
 The [command reference](docs/reference.md) has every option, the output of each command, date formats, scripting examples and error handling.
 
@@ -164,8 +164,8 @@ The [command reference](docs/reference.md) has every option, the output of each 
 Two ways in, for two kinds of agent:
 
 ```bash
-ek-cli init --agent claude                 # coding agents with a shell: installs the skill
-ek-cli mcp init --agent claude-desktop     # apps without one: registers the MCP server
+ek-cli install --agent claude                 # coding agents with a shell: installs the skill
+ek-cli mcp install --agent claude-desktop     # apps without one: registers the MCP server
 ```
 
 Both take `--agent` several times, `--agent all`, and `--dry-run`. Without `--agent` nothing is installed, and the error names what was found on this Mac. [Agents](docs/ai-agents.md) describes where each agent keeps the skill, the MCP tools and their records, and how macOS permissions work under an MCP client.

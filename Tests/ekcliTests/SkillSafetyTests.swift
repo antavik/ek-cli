@@ -74,6 +74,20 @@ final class SkillSafetyTests: XCTestCase {
         }
     }
 
+    /// Nobody gets further than an error with the 2.0 names. What `ekctl init` did may still be described.
+    func testSkillReadmeAndDocsNameNoRenamedCommand() throws {
+        let docs = try FileManager.default.subpathsOfDirectory(atPath: repoRoot.appendingPathComponent("docs").path)
+            .filter { $0.hasSuffix(".md") }
+        XCTAssertTrue(docs.contains("ai-agents.md"), "docs/ai-agents.md not found among \(docs)")
+        for page in ["skills/ek-cli/SKILL.md", "README.md", "build.sh"] + docs.sorted().map({ "docs/\($0)" }) {
+            let text = try String(contentsOf: repoRoot.appendingPathComponent(page), encoding: .utf8)
+            let stale = text.components(separatedBy: "\n").enumerated()
+                .filter { $0.element.contains("ek-cli init") || $0.element.contains("ek-cli mcp init") }
+                .map { $0.offset + 1 }
+            XCTAssertEqual(stale, [], "\(page) names a renamed command on these lines")
+        }
+    }
+
     // MARK: - Helpers
 
     private var repoRoot: URL {

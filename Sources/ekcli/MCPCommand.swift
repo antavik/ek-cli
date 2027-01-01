@@ -12,7 +12,7 @@ struct MCPCommand: ParsableCommand {
         // The parser would print `ek-cli mcp <subcommand>`, which hides that the command alone is the server.
         usage: """
             ek-cli mcp
-            ek-cli mcp init --agent <agent> ... [--dry-run]
+            ek-cli mcp install --agent <agent> ... [--dry-run]
             """,
         discussion: """
             An MCP (Model Context Protocol) client is an app such as Claude Desktop or LM \
@@ -20,9 +20,9 @@ struct MCPCommand: ParsableCommand {
             talks to it over standard input and output, so there is nothing to type here. The \
             server stops when the client closes its end.
 
-            To register ek-cli with your client, run `ek-cli mcp init`.
+            To register ek-cli with your client, run `ek-cli mcp install`.
             """,
-        subcommands: [MCPInitCommand.self]
+        subcommands: [MCPInstallCommand.self]
     )
 
     @Flag(name: .long, help: .hidden)
@@ -41,7 +41,8 @@ struct MCPCommand: ParsableCommand {
         // SIGPIPE needs no handling: the SDK's transport turns it off for its
         // output, and a client that has gone is an error like any other.
         if isatty(STDIN_FILENO) == 1 {
-            Self.complain("This is an MCP server, to be started by an MCP client. Register it with `ek-cli mcp init`.")
+            Self.complain(
+                "This is an MCP server, to be started by an MCP client. Register it with `ek-cli mcp install`.")
         }
         Task {
             do {
@@ -155,10 +156,10 @@ struct MCPCommand: ParsableCommand {
     }
 }
 
-/// `ek-cli mcp init`. It never prompts, which keeps it scriptable.
-struct MCPInitCommand: ParsableCommand {
+/// `ek-cli mcp install`. It never prompts, which keeps it scriptable.
+struct MCPInstallCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "init",
+        commandName: "install",
         abstract: "Register ek-cli as an MCP server with AI apps and coding agents.",
         discussion: """
             Registers the path of this ek-cli, with the argument mcp, for your user account. \
@@ -190,7 +191,7 @@ struct MCPInitCommand: ParsableCommand {
     @OptionGroup var outputFormat: OutputFormatOptions
 
     func run() throws {
-        // `$HOME` as in `InitCommand`: it is the home the clients will use.
+        // `$HOME` as in `InstallCommand`: it is the home the clients will use.
         let environment = ProcessInfo.processInfo.environment
         let home =
             environment["HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }

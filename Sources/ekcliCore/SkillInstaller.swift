@@ -125,7 +125,7 @@ public struct SkillInstaller {
         SkillAgent.allCases.filter(isDetected)
     }
 
-    /// The error for `ek-cli init` without `--agent`. It says what to run, keeping the user's `scope` and `dryRun`.
+    /// The error for `ek-cli install` without `--agent`. It says what to run, keeping the user's `scope` and `dryRun`.
     public func agentRequiredMessage(scope: SkillScope = .user, dryRun: Bool = false) -> String {
         let detected = detectedAgents().map(\.rawValue)
         let found: String
@@ -134,7 +134,7 @@ public struct SkillInstaller {
             found = "No supported coding agents detected (looked for \(looked.joined(separator: ", ")))."
         } else {
             // Only the detected agents: `--agent all` would also create skill folders for agents the user doesn't use.
-            var command = (["ek-cli init"] + detected.map { "--agent \($0)" }).joined(separator: " ")
+            var command = (["ek-cli install"] + detected.map { "--agent \($0)" }).joined(separator: " ")
             if scope == .project { command += " --scope project" }
             if dryRun { command += " --dry-run" }
             found = "Detected on this Mac: \(detected.joined(separator: ", ")). Run `\(command)` to install for them."
@@ -202,7 +202,7 @@ public struct SkillInstaller {
     ///
     /// At project scope (`within`), the skill must also land inside the project once links are resolved: a repository
     /// can ship `.claude/skills/ek-cli` as a link to anywhere, and following it would let a cloned project make
-    /// `ek-cli init` overwrite another skill in the user's own `~/.claude/skills`.
+    /// `ek-cli install` overwrite another skill in the user's own `~/.claude/skills`.
     private func installFile(
         at file: URL, dryRun: Bool, within root: URL?
     ) throws -> (SkillInstallResult.Action, String?) {
@@ -231,7 +231,7 @@ public struct SkillInstaller {
             throw ConfigFile.InstallError(
                 message:
                     "\(file.path) is a symbolic link; ek-cli won't replace a linked skill. "
-                    + "Update the file it points to, or remove the link and run init again.")
+                    + "Update the file it points to, or remove the link and run install again.")
         case .typeRegular?:
             if try Data(contentsOf: file) == skill { return (.unchanged, nil) }
             isUpdate = true

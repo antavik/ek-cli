@@ -294,7 +294,7 @@ struct Ekcli: ParsableCommand {
         // Written once, in the Info.plist linked into the program: dist.sh stamps a release's version there.
         version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
         subcommands: [
-            EventCmd.self, ReminderCmd.self, CalendarCmd.self, Alias.self, InitCommand.self, MCPCommand.self,
+            EventCmd.self, ReminderCmd.self, CalendarCmd.self, Alias.self, InstallCommand.self, MCPCommand.self,
         ],
         // The parser appends "SUBCOMMANDS" to the name in help.
         groupedSubcommands: [
@@ -322,7 +322,14 @@ struct Ekcli: ParsableCommand {
         "calendar create": "calendar add",
     ]
 
-    /// The error for a command line that starts with a 1.x path, or nil. `arguments` is argv without the program name.
+    /// The 2.0 names of commands that have another name since 2.1 -> the new name, both without the program name.
+    static let renamedCommands: [String: String] = [
+        "init": "install",
+        "mcp init": "mcp install",
+    ]
+
+    /// The error for a command line that starts with a 1.x path or a renamed 2.0 one, or nil. `arguments` is argv
+    /// without the program name.
     static func movedError(for arguments: [String]) -> ValidationError? {
         let candidates = [arguments.prefix(2).joined(separator: " ")] + arguments.prefix(1)
         for old in candidates {
@@ -331,11 +338,14 @@ struct Ekcli: ParsableCommand {
                     "`ekctl \(old)` is now `ek-cli \(new)`. Other defaults changed in 2.0 too: "
                         + "see \"Coming from ekctl\" in the README.")
             }
+            if let new = renamedCommands[old] {
+                return ValidationError("`ek-cli \(old)` is now `ek-cli \(new)`.")
+            }
         }
         return nil
     }
 
-    /// Checked before parsing: the parser doesn't know the 1.x verbs, so it can only name the first thing it didn't
+    /// Checked before parsing: the parser doesn't know the old names, so it can only name the first thing it didn't
     /// expect, which for a 1.x line with flags is the flag.
     static func main() {
         if let error = movedError(for: Array(CommandLine.arguments.dropFirst())) {

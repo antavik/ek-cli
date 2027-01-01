@@ -1,7 +1,7 @@
 import ArgumentParser
 import Foundation
 
-/// A coding agent that `ek-cli init` can install the bundled skill for.
+/// A coding agent that `ek-cli install` can install the bundled skill for.
 ///
 /// Raw values are the `--agent` spellings, chosen to match other tools that
 /// install agent skills. `allCases` order is the order results are reported in.

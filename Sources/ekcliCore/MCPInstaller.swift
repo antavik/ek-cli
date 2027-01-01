@@ -109,7 +109,7 @@ public struct MCPInstaller {
         return fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
-    /// The error for `ek-cli mcp init` without `--agent`. It says what to run, keeping the user's `dryRun`.
+    /// The error for `ek-cli mcp install` without `--agent`. It says what to run, keeping the user's `dryRun`.
     public func clientRequiredMessage(dryRun: Bool) -> String {
         let detected = detectedClients().map(\.name)
         let found: String
@@ -120,7 +120,7 @@ public struct MCPInstaller {
                 "No supported clients detected (looked for \(looked.joined(separator: ", ")), and on PATH for "
                 + "\(programs.joined(separator: ", ")))."
         } else {
-            var command = (["ek-cli mcp init"] + detected.map { "--agent \($0)" }).joined(separator: " ")
+            var command = (["ek-cli mcp install"] + detected.map { "--agent \($0)" }).joined(separator: " ")
             if dryRun { command += " --dry-run" }
             found =
                 "Detected on this Mac: \(detected.joined(separator: ", ")). Run `\(command)` to register ek-cli "
