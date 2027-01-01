@@ -380,6 +380,33 @@ final class SkillUninstallerTests: XCTestCase {
         XCTAssertNil(result.note)
     }
 
+    /// Install supports an `ek-cli` folder that is a link to another agent's. Such an agent reads that folder too,
+    /// though its skills directory is its own.
+    func testNoteNamesAnAgentWhoseFolderIsALinkToTheRemovedOne() throws {
+        try install(.codex)
+        try makeLink(at: folder(.claude), to: folder(.codex))
+
+        XCTAssertEqual(
+            try uninstallOne(.codex, dryRun: true).note,
+            "Claude Code read(s) the same folder and would lose the skill too.")
+        let result = try uninstallOne(.codex)
+        XCTAssertEqual(result.action, .uninstalled)
+        XCTAssertEqual(result.note, "Claude Code read(s) the same folder and lost the skill too.")
+        XCTAssertTrue(exists(folder(.claude)), "the other agent's link is not this run's to remove")
+    }
+
+    /// Only the link goes, so an agent with a link to the same folder still has the skill.
+    func testNoteLeavesOutAnAgentWhenOnlyALinkWasRemoved() throws {
+        let shared = home.appendingPathComponent("shared/ek-cli").path
+        try write(String(decoding: skill, as: UTF8.self), to: shared + "/SKILL.md")
+        try makeLink(at: folder(.codex), to: shared)
+        try makeLink(at: folder(.claude), to: shared)
+
+        let result = try uninstallOne(.codex)
+        XCTAssertEqual(result.note, linkNote(.codex))
+        XCTAssertTrue(exists(shared + "/SKILL.md"))
+    }
+
     func testLinkToAnotherAgentsFolderIsRemovedAfterThatFolder() throws {
         try install(.codex)
         try makeLink(at: folder(.claude), to: folder(.codex))

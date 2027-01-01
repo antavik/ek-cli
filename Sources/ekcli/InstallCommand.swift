@@ -9,6 +9,17 @@ func homeDirectory(in environment: [String: String]) -> URL {
         ?? FileManager.default.homeDirectoryForCurrentUser
 }
 
+extension SkillInstaller {
+    /// For the user's home and environment, with the current directory as the project.
+    fileprivate static func forThisProcess() -> SkillInstaller {
+        let environment = ProcessInfo.processInfo.environment
+        return SkillInstaller(
+            home: homeDirectory(in: environment),
+            projectDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+            environment: environment)
+    }
+}
+
 /// `ek-cli install`. It never prompts, which keeps it scriptable.
 struct InstallCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -44,12 +55,7 @@ struct InstallCommand: ParsableCommand {
     @OptionGroup var outputFormat: OutputFormatOptions
 
     func run() throws {
-        let environment = ProcessInfo.processInfo.environment
-        let installer = SkillInstaller(
-            home: homeDirectory(in: environment),
-            projectDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
-            environment: environment)
-
+        let installer = SkillInstaller.forThisProcess()
         guard !agents.isEmpty else {
             throw failure(
                 installer.agentRequiredMessage(scope: scope, dryRun: dryRun), format: outputFormat.format)
@@ -77,8 +83,9 @@ struct UninstallCommand: ParsableCommand {
 
             A SKILL.md that is the one this ek-cli installs is deleted. One that differs, \
             because it was edited or comes from another version, is kept beside it as a backup. \
-            Earlier backups and other files in the folder stay, and the folder is removed only \
-            when it is empty. If the folder is a symbolic link, only the link is removed.
+            The folder is removed when nothing is left in it but Finder's .DS_Store, which goes \
+            with it. Anything else, such as earlier backups, stays and keeps the folder. If the \
+            folder is a symbolic link, only the link is removed.
 
             Agents that read the same folder lose the skill together. OpenCode and Pi also read \
             other agents' skill folders, so they may still see the skill after it is removed \
@@ -106,12 +113,7 @@ struct UninstallCommand: ParsableCommand {
     @OptionGroup var outputFormat: OutputFormatOptions
 
     func run() throws {
-        let environment = ProcessInfo.processInfo.environment
-        let installer = SkillInstaller(
-            home: homeDirectory(in: environment),
-            projectDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
-            environment: environment)
-
+        let installer = SkillInstaller.forThisProcess()
         guard !agents.isEmpty else {
             throw failure(installer.agentRequiredForUninstallMessage(scope: scope), format: outputFormat.format)
         }

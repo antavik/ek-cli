@@ -40,9 +40,9 @@ ek-cli uninstall --agent all --scope project    # from the current project
 
 Without `--agent`, nothing is removed, and the error gives the first of these commands. It never prompts. Each agent gets a row in `results` with an `action` of `uninstalled`, `would-uninstall`, `absent` (there was no skill to remove, which is not an error), or `failed`. `--dry-run` runs the same checks as a real uninstall, so it reports the same failures. If any agent fails, the others are still uninstalled and the command exits `1`.
 
-A `SKILL.md` identical to the one this ek-cli installs is deleted. One that differs, because you edited it or another version of ek-cli wrote it, is renamed to `SKILL.md.<timestamp>.bak` beside it (reported as `backupPath`). Earlier backups and any other files in the `ek-cli` folder are never deleted: the folder is removed only when it is empty, and otherwise the row's `note` says that it was kept. If the `ek-cli` folder or the `SKILL.md` is a symlink, only the link is removed, not what it points to. As with an install, a project uninstall won't follow a link that leads outside the project.
+A `SKILL.md` identical to the one this ek-cli installs is deleted. One that differs, because you edited it or another version of ek-cli wrote it, is renamed to `SKILL.md.<timestamp>.bak` beside it (reported as `backupPath`). The `ek-cli` folder is removed when nothing is left in it but Finder's `.DS_Store`, which goes with it. Anything else, such as earlier backups, stays and keeps the folder, and the row's `note` says so. If the `ek-cli` folder or the `SKILL.md` is a symlink, only the link is removed, not what it points to. As with an install, a project uninstall won't follow a link that leads outside the project.
 
-Agents that read the same folder lose the skill together. In a project that is Codex and both Antigravity agents, which share `.agents/skills`; the `note` names the ones you didn't choose. OpenCode and Pi also read other agents' folders, as described above, so they may still see the skill after you uninstall it from their own.
+Agents that read the same folder lose the skill together. In a project that is Codex and both Antigravity agents, which share `.agents/skills`; the `note` names the ones you didn't choose. An agent whose `ek-cli` folder is a symlink to the removed one loses the skill too, and the `note` names it as well. OpenCode and Pi also read other agents' folders, as described above, so they may still see the skill after you uninstall it from their own.
 
 ## MCP server
 
@@ -94,7 +94,7 @@ For the clients with a config file, ek-cli takes the `ek-cli` entry out of `mcpS
 
 Claude Code and Codex are changed through their own programs, with `claude mcp remove --scope user ek-cli` and `codex mcp remove ek-cli`. There is no backup, so the row's `note` names what else the entry had, such as `env`, but never the values (for Codex it only looks at `env`). `--dry-run` gives the same note, so you can copy what you want to keep before you uninstall. When Claude Code has an entry but `claude` isn't on your `PATH`, the row fails and gives the command to run.
 
-OpenCode has no command to remove a server, and ek-cli does not rewrite its config, so you remove an entry there by hand. The row fails, in a dry run too, and its `error` names every place that has one. Delete `"ek-cli"` under `mcp.servers` or `mcp`, whichever the error says, in the file it names, restart OpenCode, and run `ek-cli mcp uninstall --agent opencode` again: it should now report `absent`.
+OpenCode has no command to remove a server, and ek-cli does not rewrite its config, so you remove an entry there by hand. The row fails, in a dry run too, and its `error` names every place where ek-cli found one in the files listed for OpenCode above, the only ones it reads. Delete `"ek-cli"` under `mcp.servers` or `mcp`, whichever the error says, in the file it names, restart OpenCode, and run `ek-cli mcp uninstall --agent opencode` again: it should now report `absent`.
 
 ### Tools
 

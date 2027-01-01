@@ -64,6 +64,25 @@ class MCPInstallerTestCase: XCTestCase {
         return try XCTUnwrap(results.first, file: file, line: line)
     }
 
+    // MARK: - Program
+
+    /// Runs the built program. The environment is all it gets, so it sees only the temp home and an empty `PATH`.
+    func runProgram(_ arguments: [String]) throws -> ProcessResult {
+        try XCTUnwrap(
+            ProcessRunner.run(
+                builtProgram, arguments: arguments,
+                environment: ["HOME": home.path, "CFFIXED_USER_HOME": home.path, "PATH": bin.path], timeout: 30),
+            "didn't start, or didn't end in time")
+    }
+
+    /// The same for a command that prints JSON, whatever its exit status.
+    func runForPayload(_ arguments: [String]) throws -> (status: Int32, payload: [String: Any]) {
+        let result = try runProgram(arguments)
+        let printed = "stdout: \(Self.string(result.stdout))\nstderr: \(Self.string(result.stderr))"
+        let payload = (try? JSONSerialization.jsonObject(with: result.stdout)) as? [String: Any]
+        return (result.status, try XCTUnwrap(payload, "no JSON object on stdout for \(arguments)\n\(printed)"))
+    }
+
     // MARK: - Files
 
     func makeDirectory(_ url: URL) throws {

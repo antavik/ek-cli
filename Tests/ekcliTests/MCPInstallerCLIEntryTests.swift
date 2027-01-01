@@ -332,6 +332,10 @@ final class MCPInstallerCLIEntryTests: MCPInstallerTestCase {
         // The same file under another spelling is still one file.
         environment["OPENCODE_CONFIG"] = usualOpenCodeFile.deletingLastPathComponent().path + "/./opencode.json"
         XCTAssertEqual(try installer().opencodeEntries(of: .agent(.opencode)).count, 1)
+        // So is one in the usual directory under another spelling.
+        environment["OPENCODE_CONFIG"] = nil
+        environment["OPENCODE_CONFIG_DIR"] = usualOpenCodeFile.deletingLastPathComponent().path + "/."
+        XCTAssertEqual(try installer().opencodeEntries(of: .agent(.opencode)).count, 1)
 
         try setUpOpenCode(["opencode.json": #"{"mcp": {"#])
         environment["OPENCODE_CONFIG"] = usualOpenCodeFile.path

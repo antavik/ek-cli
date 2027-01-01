@@ -157,6 +157,19 @@ struct MCPCommand: ParsableCommand {
     }
 }
 
+extension MCPInstaller {
+    /// For the user's home and environment, registering the ek-cli that is running.
+    fileprivate static func forThisProcess() -> MCPInstaller {
+        let environment = ProcessInfo.processInfo.environment
+        return MCPInstaller(
+            home: homeDirectory(in: environment), environment: environment,
+            executable: registeredPath(
+                executablePath: MCPCommand.executable.path,
+                workingDirectory: FileManager.default.currentDirectoryPath),
+            run: { ProcessRunner.run($0, arguments: $1, timeout: 30) })
+    }
+}
+
 /// `ek-cli mcp install`. It never prompts, which keeps it scriptable.
 struct MCPInstallCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -192,14 +205,7 @@ struct MCPInstallCommand: ParsableCommand {
     @OptionGroup var outputFormat: OutputFormatOptions
 
     func run() throws {
-        let environment = ProcessInfo.processInfo.environment
-        let installer = MCPInstaller(
-            home: homeDirectory(in: environment), environment: environment,
-            executable: MCPInstaller.registeredPath(
-                executablePath: MCPCommand.executable.path,
-                workingDirectory: FileManager.default.currentDirectoryPath),
-            run: { ProcessRunner.run($0, arguments: $1, timeout: 30) })
-
+        let installer = MCPInstaller.forThisProcess()
         guard !clients.isEmpty else {
             throw failure(installer.clientRequiredMessage(dryRun: dryRun), format: outputFormat.format)
         }
@@ -250,14 +256,7 @@ struct MCPUninstallCommand: ParsableCommand {
     @OptionGroup var outputFormat: OutputFormatOptions
 
     func run() throws {
-        let environment = ProcessInfo.processInfo.environment
-        let installer = MCPInstaller(
-            home: homeDirectory(in: environment), environment: environment,
-            executable: MCPInstaller.registeredPath(
-                executablePath: MCPCommand.executable.path,
-                workingDirectory: FileManager.default.currentDirectoryPath),
-            run: { ProcessRunner.run($0, arguments: $1, timeout: 30) })
-
+        let installer = MCPInstaller.forThisProcess()
         guard !clients.isEmpty else {
             throw failure(installer.clientRequiredForUninstallMessage(), format: outputFormat.format)
         }

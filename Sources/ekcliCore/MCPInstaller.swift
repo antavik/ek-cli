@@ -144,7 +144,8 @@ public struct MCPInstaller {
         var path: String?
         var backupPath: String?
         var error: String?
-        /// What the user should know beyond the restart, which every row that needs one mentions anyway.
+        /// What else the user should know. `result(for:_:)` adds it to the row's note, after the restart sentence that it
+        /// writes itself.
         var note: String?
     }
 

@@ -35,6 +35,17 @@ final class MCPUninstallerFileClientTests: MCPInstallerTestCase {
         }
     }
 
+    /// Uninstalls for one client. None of these needs a program.
+    private func uninstall(
+        _ client: MCPClient, lenient: Bool = false, dryRun: Bool = false,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws -> MCPInstallResult {
+        let results = installer().uninstall(clients: [client], lenient: lenient, dryRun: dryRun)
+        XCTAssertEqual(results.map(\.client), [client], "one row per client", file: file, line: line)
+        XCTAssertEqual(clis.calls, [], "\(client.name): ran a program", file: file, line: line)
+        return try XCTUnwrap(results.first, file: file, line: line)
+    }
+
     /// A dry run and then a real one, which both report `action` and change nothing. Returns their rows.
     @discardableResult
     private func assertLeftAlone(
@@ -374,18 +385,5 @@ extension MCPUninstallerFileClientTests {
                 assertSaysToDeleteByHand(row, naming: target, client.name)
             }
         }
-    }
-}
-
-extension MCPInstallerTestCase {
-    /// Uninstalls for one client. None of these needs a program.
-    fileprivate func uninstall(
-        _ client: MCPClient, lenient: Bool = false, dryRun: Bool = false,
-        file: StaticString = #filePath, line: UInt = #line
-    ) throws -> MCPInstallResult {
-        let results = installer().uninstall(clients: [client], lenient: lenient, dryRun: dryRun)
-        XCTAssertEqual(results.map(\.client), [client], "one row per client", file: file, line: line)
-        XCTAssertEqual(clis.calls, [], "\(client.name): ran a program", file: file, line: line)
-        return try XCTUnwrap(results.first, file: file, line: line)
     }
 }

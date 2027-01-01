@@ -2,8 +2,8 @@ import Foundation
 
 /// Removes what `install` wrote: one `SKILL.md` per agent, and its `ek-cli` folder once that is empty.
 ///
-/// Everything goes through `unlink`, `rename` and `rmdir`, which can't delete a folder's contents or follow a link, so
-/// the user's own files beside the skill, and whatever a link leads to, are safe.
+/// Everything goes through `unlink`, `rmdir` and a rename that never overwrites. None of them can delete a folder's
+/// contents or follow a link, so the user's own files beside the skill, and whatever a link leads to, are safe.
 extension SkillInstaller {
     /// What happened to one skill folder. Agents that share the folder share it.
     private struct Outcome {
@@ -16,19 +16,17 @@ extension SkillInstaller {
     public func uninstall(
         agents: [SkillAgent], scope: SkillScope, dryRun: Bool
     ) -> [SkillInstallResult] {
-        // An agent whose folder can't be told is left out: its default folder may not be the one it reads.
-        let others = SkillAgent.allCases.filter { !agents.contains($0) }
-            .map { (agent: $0, folder: try? sharedFolder(for: $0, scope: scope)) }
+        // Worked out before anything is removed: afterwards a link to a removed folder leads nowhere.
+        let sharers = agents.map { self.sharers(ofFolderFor: $0, besides: agents, scope: scope) }
         var outcomes: [String: Outcome] = [:]
-        return agents.map { agent in
+        return zip(agents, sharers).map { agent, sharers in
             let file = skillFile(for: agent, scope: scope)
             var outcome: Outcome
             do {
                 let folder = try sharedFolder(for: agent, scope: scope)
                 outcome = outcomes[folder] ?? removeSkill(at: file, dryRun: dryRun)
                 outcomes[folder] = outcome
-                let sharers = others.filter { $0.folder == folder }.map(\.agent)
-                outcome.note = note(outcome, naming: sharers)
+                outcome.note = fullNote(for: outcome, lostBy: sharers)
             } catch {
                 outcome = Outcome(action: .failed, error: ConfigFile.describe(error))
             }
@@ -52,20 +50,7 @@ extension SkillInstaller {
     public static func uninstallOutput(
         _ results: [SkillInstallResult], scope: SkillScope, dryRun: Bool
     ) -> CommandOutput {
-        var payload: [String: Any] = [
-            "results": results.map(\.dictionary),
-            "count": results.count,
-            "scope": scope.rawValue,
-            "dryRun": dryRun,
-        ]
-        let failed = results.filter { $0.action == .failed }
-        if !failed.isEmpty {
-            payload["status"] = "error"
-            payload["error"] =
-                "Failed to uninstall the skill for "
-                + failed.map(\.agent.displayName).joined(separator: ", ")
-        }
-        return CommandOutput.success(payload)
+        output(results, scope: scope, dryRun: dryRun, failure: "Failed to uninstall the skill for")
     }
 
     // MARK: - Shared folders
@@ -90,8 +75,28 @@ extension SkillInstaller {
         return resolved + "/" + Self.skillName
     }
 
-    /// The outcome's note, plus the agents that weren't chosen but lose the skill with this folder.
-    private func note(_ outcome: Outcome, naming sharers: [SkillAgent]) -> String? {
+    /// The agents that aren't `chosen` but lose the skill when it is removed from `agent`'s `ek-cli` folder: their own
+    /// one is the same folder, or a link to it.
+    private func sharers(
+        ofFolderFor agent: SkillAgent, besides chosen: [SkillAgent], scope: SkillScope
+    ) -> [SkillAgent] {
+        guard let folder = try? sharedFolder(for: agent, scope: scope) else { return [] }
+        let folderURL = URL(fileURLWithPath: folder)
+        // When `agent` only has a link, only that is removed, and another agent's link still leads to the skill.
+        let isRealFolder = (try? itemType(at: folderURL)) == S_IFDIR
+        return SkillAgent.allCases.filter { other in
+            // An agent whose folder can't be told is left out: its default folder may not be the one it reads.
+            guard !chosen.contains(other), (try? checkEnvironment(for: other, scope: scope)) != nil
+            else { return false }
+            let directory = skillsDirectory(for: other, scope: scope)
+            if resolvedExistingPrefix(of: directory) + "/" + Self.skillName == folder { return true }
+            let own = directory.appendingPathComponent(Self.skillName)
+            return isRealFolder && (try? itemType(at: own)) == S_IFLNK && isSameItem(own, folderURL)
+        }
+    }
+
+    /// The outcome's note, plus the `sharers` if the skill is, or would be, gone for them too.
+    private func fullNote(for outcome: Outcome, lostBy sharers: [SkillAgent]) -> String? {
         let loss: String
         switch outcome.action {
         case .uninstalled: loss = "lost the skill too."
@@ -148,7 +153,11 @@ extension SkillInstaller {
         var outcome = Outcome(action: .uninstalled)
         if isEdited {
             let backup = ConfigFile.backupLocation(for: file, now: now())
-            guard rename(file.path, backup.path) == 0 else {
+            // Fails if something took the name after it was chosen; `rename` would overwrite that. Not every volume
+            // can do it, and there the plain rename is better than keeping a skill the user asked to remove.
+            var isRenamed = renamex_np(file.path, backup.path, UInt32(RENAME_EXCL)) == 0
+            if !isRenamed, errno == ENOTSUP { isRenamed = rename(file.path, backup.path) == 0 }
+            guard isRenamed else {
                 let code = errno
                 throw systemError("Cannot rename \(file.path)", code: code)
             }
@@ -187,6 +196,14 @@ extension SkillInstaller {
             throw systemError("Cannot look up \(url.path)", code: code)
         }
         return status.st_mode & S_IFMT
+    }
+
+    /// Whether both lead to the same item once every link is followed. False when either leads nowhere.
+    private func isSameItem(_ first: URL, _ second: URL) -> Bool {
+        var one = stat()
+        var other = stat()
+        guard stat(first.path, &one) == 0, stat(second.path, &other) == 0 else { return false }
+        return one.st_dev == other.st_dev && one.st_ino == other.st_ino
     }
 
     private func checkIsWritable(_ directory: URL) throws {

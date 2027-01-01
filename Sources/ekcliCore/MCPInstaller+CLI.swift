@@ -160,7 +160,7 @@ extension MCPInstaller {
     }
 
     /// Read from the file, because `claude mcp get` prints text for people.
-    func claudeEntries(of client: MCPClient) throws -> [FoundEntry] {
+    private func claudeEntries(of client: MCPClient) throws -> [FoundEntry] {
         let file = (try location("CLAUDE_CONFIG_DIR", for: client) ?? home).appendingPathComponent(".claude.json")
         guard let data = try contents(of: file) else { return [] }
         let config = try Self.object(data, from: file)
@@ -171,7 +171,7 @@ extension MCPInstaller {
     }
 
     /// Asked of the program, because Codex's config is TOML.
-    func codexEntries(of client: MCPClient, at programFile: URL) throws -> [FoundEntry] {
+    private func codexEntries(of client: MCPClient, at programFile: URL) throws -> [FoundEntry] {
         // Codex reads it as well; this only makes sure that it can be used.
         _ = try location("CODEX_HOME", for: client)
         let arguments = ["mcp", "get", Self.serverName, "--json"]
@@ -204,23 +204,17 @@ extension MCPInstaller {
     func opencodeEntries(of client: MCPClient) throws -> [FoundEntry] {
         let base = try location("XDG_CONFIG_HOME", for: client) ?? home.appendingPathComponent(".config")
         var directories = [base.appendingPathComponent("opencode")]
-        if let own = try location("OPENCODE_CONFIG_DIR", for: client),
-            own.standardizedFileURL.path != directories[0].standardizedFileURL.path
-        {
-            directories.append(own)
-        }
+        if let own = try location("OPENCODE_CONFIG_DIR", for: client) { directories.append(own) }
         var files = directories.flatMap { directory in
             ["opencode.json", "opencode.jsonc"].map { directory.appendingPathComponent($0) }
         }
-        // It may name one of the files above, in any spelling. Read twice, its entry would count as two.
-        if let own = try location("OPENCODE_CONFIG", for: client),
-            !files.contains(where: { $0.standardizedFileURL.path == own.standardizedFileURL.path })
-        {
-            files.append(own)
-        }
+        if let own = try location("OPENCODE_CONFIG", for: client) { files.append(own) }
 
         var found: [FoundEntry] = []
+        // Either variable may name a place that is read anyway, in any spelling. Read twice, an entry would count as two.
+        var seen: Set<String> = []
         for file in files {
+            guard seen.insert(file.standardizedFileURL.path).inserted else { continue }
             guard let data = try contents(of: file) else { continue }
             let config = try Self.object(data, from: file, options: .json5Allowed)
             guard let servers = try Self.object(at: "mcp", in: config, from: file) else { continue }

@@ -35,7 +35,7 @@ final class UninstallCommandTests: MCPInstallerTestCase {
         // A program without the command refuses every command line, so one that differs only in the agent must work.
         XCTAssertEqual(try runForPayload(["uninstall", "--agent", "claude", "--dry-run"]).status, 0)
 
-        let result = try run(["uninstall", "--agent", "nonsense", "--dry-run"])
+        let result = try runProgram(["uninstall", "--agent", "nonsense", "--dry-run"])
         XCTAssertEqual(result.status, 64, "a usage error, not a crash")
         XCTAssertTrue(result.stdout.isEmpty, "nothing belongs on stdout: \(Self.string(result.stdout))")
     }
@@ -81,7 +81,7 @@ final class UninstallCommandTests: MCPInstallerTestCase {
     // MARK: - Help
 
     func testHelpNamesTheOptions() throws {
-        let result = try run(["uninstall", "--help"])
+        let result = try runProgram(["uninstall", "--help"])
         XCTAssertEqual(result.status, 0, Self.string(result.stderr))
         let help = Self.string(result.stdout)
         for option in ["--agent", "--scope", "--dry-run"] {
@@ -90,22 +90,6 @@ final class UninstallCommandTests: MCPInstallerTestCase {
     }
 
     // MARK: - Helpers
-
-    /// Runs the built program. The environment is all it gets, so it sees only the temp home and an empty `PATH`.
-    private func run(_ arguments: [String]) throws -> ProcessResult {
-        try XCTUnwrap(
-            ProcessRunner.run(
-                builtProgram, arguments: arguments,
-                environment: ["HOME": home.path, "CFFIXED_USER_HOME": home.path, "PATH": bin.path], timeout: 30),
-            "didn't start, or didn't end in time")
-    }
-
-    private func runForPayload(_ arguments: [String]) throws -> (status: Int32, payload: [String: Any]) {
-        let result = try run(arguments)
-        let printed = "stdout: \(Self.string(result.stdout))\nstderr: \(Self.string(result.stderr))"
-        let payload = (try? JSONSerialization.jsonObject(with: result.stdout)) as? [String: Any]
-        return (result.status, try XCTUnwrap(payload, "no JSON object on stdout for \(arguments)\n\(printed)"))
-    }
 
     /// The action of each row, in the order printed.
     private func actions(_ payload: [String: Any]) throws -> [String?] {

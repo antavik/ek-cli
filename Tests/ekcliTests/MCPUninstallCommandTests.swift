@@ -52,7 +52,7 @@ final class MCPUninstallCommandTests: MCPInstallerTestCase {
         // A program without the command refuses every command line, so one that differs only in the agent must work.
         XCTAssertEqual(try runForPayload(["mcp", "uninstall", "--agent", "claude-desktop", "--dry-run"]).status, 0)
 
-        let result = try run(["mcp", "uninstall", "--agent", "nonsense", "--dry-run"])
+        let result = try runProgram(["mcp", "uninstall", "--agent", "nonsense", "--dry-run"])
         XCTAssertEqual(result.status, 64, "a usage error, not a crash")
         XCTAssertTrue(result.stdout.isEmpty, "nothing belongs on stdout: \(Self.string(result.stdout))")
     }
@@ -105,7 +105,7 @@ final class MCPUninstallCommandTests: MCPInstallerTestCase {
     // MARK: - Help
 
     func testHelpNamesTheOptions() throws {
-        let result = try run(["mcp", "uninstall", "--help"])
+        let result = try runProgram(["mcp", "uninstall", "--help"])
         XCTAssertEqual(result.status, 0, Self.string(result.stderr))
         let help = Self.string(result.stdout)
         // A program without the command prints the help of `mcp`, which has both options in its usage.
@@ -118,7 +118,7 @@ final class MCPUninstallCommandTests: MCPInstallerTestCase {
 
     /// The usage of `mcp` is written by hand, so a new subcommand doesn't show up in it by itself.
     func testUsageOfMCPListsItsThreeForms() throws {
-        let result = try run(["mcp", "--help"])
+        let result = try runProgram(["mcp", "--help"])
         XCTAssertEqual(result.status, 0, Self.string(result.stderr))
         let help = Self.string(result.stdout)
         // Only the usage: the text around it names the commands too.
@@ -133,22 +133,6 @@ final class MCPUninstallCommandTests: MCPInstallerTestCase {
     }
 
     // MARK: - Helpers
-
-    /// Runs the built program. The environment is all it gets, so it sees only the temp home and an empty `PATH`.
-    private func run(_ arguments: [String]) throws -> ProcessResult {
-        try XCTUnwrap(
-            ProcessRunner.run(
-                builtProgram, arguments: arguments,
-                environment: ["HOME": home.path, "CFFIXED_USER_HOME": home.path, "PATH": bin.path], timeout: 30),
-            "didn't start, or didn't end in time")
-    }
-
-    private func runForPayload(_ arguments: [String]) throws -> (status: Int32, payload: [String: Any]) {
-        let result = try run(arguments)
-        let printed = "stdout: \(Self.string(result.stdout))\nstderr: \(Self.string(result.stderr))"
-        let payload = (try? JSONSerialization.jsonObject(with: result.stdout)) as? [String: Any]
-        return (result.status, try XCTUnwrap(payload, "no JSON object on stdout for \(arguments)\n\(printed)"))
-    }
 
     private func rows(_ payload: [String: Any]) throws -> [[String: Any]] {
         try XCTUnwrap(payload["results"] as? [[String: Any]], "no results in \(payload)")

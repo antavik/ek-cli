@@ -182,6 +182,13 @@ public struct SkillInstaller {
     public static func output(
         _ results: [SkillInstallResult], scope: SkillScope, dryRun: Bool
     ) -> CommandOutput {
+        output(results, scope: scope, dryRun: dryRun, failure: "Failed to install the skill for")
+    }
+
+    /// `failure` is the error when an agent failed, up to the names of those that did.
+    static func output(
+        _ results: [SkillInstallResult], scope: SkillScope, dryRun: Bool, failure: String
+    ) -> CommandOutput {
         var payload: [String: Any] = [
             "results": results.map(\.dictionary),
             "count": results.count,
@@ -191,9 +198,7 @@ public struct SkillInstaller {
         let failed = results.filter { $0.action == .failed }
         if !failed.isEmpty {
             payload["status"] = "error"
-            payload["error"] =
-                "Failed to install the skill for "
-                + failed.map(\.agent.displayName).joined(separator: ", ")
+            payload["error"] = "\(failure) " + failed.map(\.agent.displayName).joined(separator: ", ")
         }
         return CommandOutput.success(payload)
     }

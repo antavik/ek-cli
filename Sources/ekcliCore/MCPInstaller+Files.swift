@@ -27,7 +27,7 @@ extension MCPInstaller {
         return isDirectory(cache) ? cache : home.appendingPathComponent(".lmstudio")
     }
 
-    struct Config {
+    private struct Config {
         let root: [String: Any]
         let servers: [String: Any]
         /// What the client has under ek-cli's name.
@@ -138,7 +138,7 @@ extension MCPInstaller {
     private func entry(arguments: [String]) -> [String: Any] { ["command": executable, "args": arguments] }
 
     /// `file`, or what it leads to when it is a link.
-    func target(of file: URL) throws -> URL {
+    private func target(of file: URL) throws -> URL {
         let type = try? fileManager.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType
         guard type == .typeSymbolicLink else { return file }
         guard let resolved = realpath(file.path, nil) else {
@@ -152,7 +152,7 @@ extension MCPInstaller {
 
     /// A blank file is an empty config. The errors only say what is wrong with the file; what to do about it depends on
     /// what the caller was going to change.
-    func parse(_ data: Data, from file: URL) throws -> Config {
+    private func parse(_ data: Data, from file: URL) throws -> Config {
         let isBlank = data.allSatisfy { [0x20, 0x09, 0x0A, 0x0D].contains($0) }
         let root = isBlank ? [:] : try Self.object(data, from: file)
         let servers = try Self.object(at: Self.serversKey, in: root, from: file) ?? [:]
@@ -162,7 +162,7 @@ extension MCPInstaller {
 
     /// Writes `data` to `file` and returns the backup of what it held before, nil when there was no file. A new file is
     /// private: it can come to hold API keys for other servers.
-    func replace(_ file: URL, holding original: Data?, with data: Data) throws -> URL? {
+    private func replace(_ file: URL, holding original: Data?, with data: Data) throws -> URL? {
         var backup: URL?
         if original != nil {
             let location = ConfigFile.backupLocation(for: file, now: now())
