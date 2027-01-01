@@ -41,6 +41,17 @@ final class SkillSafetyTests: XCTestCase {
         assertPlaceholdersAreSingleQuoted(in: BundledSkill.content, source: "BundledSkill.content")
     }
 
+    /// An agent has no terminal to be asked in, and copies an example as it stands.
+    func testSkillConfirmsOrPreviewsEveryDeleteExample() {
+        let examples = BundledSkill.content.components(separatedBy: "\n").filter {
+            $0.hasPrefix("ek-cli ") && $0.contains(" delete ")
+        }
+        XCTAssertFalse(examples.isEmpty, "no delete example; the check would pass vacuously")
+        for example in examples {
+            XCTAssertTrue(example.contains("--yes") || example.contains("--dry-run"), example)
+        }
+    }
+
     // MARK: - README and docs
 
     func testReadmeHasUntrustedContentSectionAndQuotesIDPlaceholders() throws {

@@ -184,15 +184,17 @@ public class EventKitManager {
         }
     }
 
-    /// Deletes everything in the calendar too. The CLI gets here only with `--yes` or `--dry-run` (see `DeleteGuard`).
-    public func deleteCalendar(calendarID: String, dryRun: Bool = false) -> JSONOutput {
+    /// Deletes everything in the calendar too, which the prompt and the refusal say (see `DeleteGuard`).
+    public func deleteCalendar(calendarID: String, mode: DeleteMode) -> JSONOutput {
         guard let calendar = eventStore.calendar(withIdentifier: calendarID) else {
-            return Self.calendarNotFound(id: calendarID)
+            return Self.stopped(Self.calendarNotFound(id: calendarID), mode)
         }
-        // Checked in both modes so a preview never promises a delete that would fail.
+        // Checked in every mode so neither a preview nor a question promises a delete that would fail.
         guard !calendar.isImmutable else {
-            return JSONOutput.error(
-                "Calendar '\(calendar.title)' can't be deleted: it is managed by the system or its account.")
+            return Self.stopped(
+                JSONOutput.error(
+                    "Calendar '\(calendar.title)' can't be deleted: it is managed by the system or its account."),
+                mode)
         }
 
         // Rendered before removal: a removed calendar no longer has its fields.
@@ -201,8 +203,21 @@ public class EventKitManager {
             calendar, type: isReminderList ? "reminder" : "event",
             defaultID: defaultCalendarID(forReminders: isReminderList))
 
-        if dryRun {
-            return JSONOutput.success(Self.dryRunPreview(described))
+        if let result = resultInsteadOfDeleting(
+            mode,
+            preview: { JSONOutput.success(Self.dryRunPreview(described)) },
+            prompt: {
+                DeleteGuard.prompt(
+                    .calendar, title: calendar.title,
+                    details: [
+                        ("Type", isReminderList ? "reminder list" : "event calendar"),
+                        ("Source", calendar.source?.title ?? "Unknown"),
+                    ],
+                    warning: DeleteGuard.calendarWarning)
+            },
+            again: { deleteCalendar(calendarID: calendarID, mode: $0) })
+        {
+            return result
         }
 
         do {
@@ -1317,15 +1332,15 @@ public class EventKitManager {
         }
     }
 
-    /// With `dryRun`, every check still runs but nothing is removed; the result reports what would be.
+    /// For a preview every check still runs but nothing is removed; the result reports what would be.
     public func deleteEvent(
-        eventID: String, occurrence: Date? = nil, span: EventSpan = .this, dryRun: Bool = false
+        eventID: String, occurrence: Date? = nil, span: EventSpan = .this, mode: DeleteMode
     ) -> JSONOutput {
         let addressed: EKEvent
         switch resolveEvent(
             eventID: eventID, occurrence: occurrence, requireOccurrenceForSeries: span != .all)
         {
-        case .failure(let error): return error
+        case .failure(let error): return Self.stopped(error, mode)
         case .success(let event): addressed = event
         }
         let partOfSeries = addressed.hasRecurrenceRules || addressed.isDetached
@@ -1333,35 +1348,26 @@ public class EventKitManager {
 
         let target: EKEvent
         switch seriesTarget(for: addressed, span: span, partOfSeries: partOfSeries) {
-        case .failure(let error): return error
+        case .failure(let error): return Self.stopped(error, mode)
         case .success(let event): target = event
         }
 
+        // The preview and the question are what the user decides by, so both refuse up front; a confirmed delete lets
+        // EventKit decide.
+        if !mode.isConfirmed, let calendar = target.calendar, !calendar.allowsContentModifications {
+            let title = target.title ?? "Untitled"
+            return JSONOutput.error(
+                "Event '\(title)' is in a read-only calendar ('\(calendar.title)') and can't be deleted.")
+        }
+
         let deleted = eventToDict(target)
-        if dryRun {
-            // The preview is what an agent shows the user before asking to
-            // confirm, so it refuses up front; a real delete lets EventKit decide.
-            if let calendar = target.calendar, !calendar.allowsContentModifications {
-                let title = target.title ?? "Untitled"
-                return JSONOutput.error(
-                    "Event '\(title)' is in a read-only calendar ('\(calendar.title)') and can't be deleted.")
-            }
-            var preview = Self.dryRunPreview(deleted)
-            preview["span"] = span.rawValue
-            // `wouldDelete` shows one occurrence; say when more would go.
-            let splitOff =
-                "EventKit can also remove a series split off from this one earlier; "
-                + "a real delete reports that in alsoAffected."
-            switch (span, partOfSeries) {
-            case (.all, true):
-                preview["warnings"] = ["--span all would delete every occurrence of this series. " + splitOff]
-            case (.future, true):
-                preview["warnings"] = [
-                    "--span future would delete this occurrence and every later one. " + splitOff
-                ]
-            default: break
-            }
-            return JSONOutput.success(preview)
+        if let result = resultInsteadOfDeleting(
+            mode,
+            preview: { Self.eventPreview(deleted, span: span, partOfSeries: partOfSeries) },
+            prompt: { Self.eventPrompt(target, span: span, partOfSeries: partOfSeries) },
+            again: { deleteEvent(eventID: eventID, occurrence: occurrence, span: span, mode: $0) })
+        {
+            return result
         }
 
         let message: String
@@ -1402,6 +1408,50 @@ public class EventKitManager {
             }
         }
         return JSONOutput.success(payload)
+    }
+
+    /// Said before a delete of more than one occurrence, by the dry run and by the prompt.
+    private static let splitOffWarning =
+        "EventKit can also remove a series split off from this one earlier; "
+        + "the result of the delete then lists it in alsoAffected."
+
+    private static func eventPreview(_ deleted: [String: Any], span: EventSpan, partOfSeries: Bool) -> JSONOutput {
+        var preview = dryRunPreview(deleted)
+        preview["span"] = span.rawValue
+        // `wouldDelete` shows one occurrence; say when more would go.
+        switch (span, partOfSeries) {
+        case (.all, true):
+            preview["warnings"] = ["--span all would delete every occurrence of this series. " + splitOffWarning]
+        case (.future, true):
+            preview["warnings"] = ["--span future would delete this occurrence and every later one. " + splitOffWarning]
+        default: break
+        }
+        return JSONOutput.success(preview)
+    }
+
+    /// `event` is the one `seriesTarget` gives: for the whole series its first occurrence, and labelled so.
+    private static func eventPrompt(_ event: EKEvent, span: EventSpan, partOfSeries: Bool) -> String {
+        var details: [(label: String, value: String)] = []
+        if let start = event.startDate {
+            let when = DeleteGuard.when(
+                start: start, end: event.endDate ?? start, allDay: event.isAllDay, timeZone: .current, locale: .current)
+            details.append((partOfSeries && span == .all ? "First" : "When", when))
+        }
+        if let calendar = event.calendar {
+            details.append(("Calendar", "\(calendar.title) (\(calendar.source?.title ?? "Unknown"))"))
+        }
+        if partOfSeries {
+            let scope =
+                switch span {
+                case .this: "only this occurrence"
+                case .future: "this occurrence and every later one"
+                case .all: "every occurrence"
+                }
+            details.append(("Scope", scope))
+        }
+        return DeleteGuard.prompt(
+            .event, title: event.title ?? "Untitled", details: details,
+            warning: partOfSeries && span != .this ? splitOffWarning : nil)
     }
 
     // MARK: - Reminder Operations
@@ -1573,22 +1623,27 @@ public class EventKitManager {
         }
     }
 
-    public func deleteReminder(reminderID: String, dryRun: Bool = false) -> JSONOutput {
+    public func deleteReminder(reminderID: String, mode: DeleteMode) -> JSONOutput {
         guard let reminder = eventStore.calendarItem(withIdentifier: reminderID) as? EKReminder
         else {
-            return JSONOutput.error("Reminder not found with ID: \(reminderID)")
+            return Self.stopped(JSONOutput.error("Reminder not found with ID: \(reminderID)"), mode)
+        }
+
+        // Refused up front for the same reason as in `deleteEvent`.
+        if !mode.isConfirmed, let list = reminder.calendar, !list.allowsContentModifications {
+            let title = reminder.title ?? "Untitled"
+            return JSONOutput.error(
+                "Reminder '\(title)' is in a read-only list ('\(list.title)') and can't be deleted.")
         }
 
         let deleted = reminderToDict(reminder)
-
-        if dryRun {
-            // Refused up front for the same reason as in `deleteEvent`.
-            if let list = reminder.calendar, !list.allowsContentModifications {
-                let title = reminder.title ?? "Untitled"
-                return JSONOutput.error(
-                    "Reminder '\(title)' is in a read-only list ('\(list.title)') and can't be deleted.")
-            }
-            return JSONOutput.success(Self.dryRunPreview(deleted))
+        if let result = resultInsteadOfDeleting(
+            mode,
+            preview: { JSONOutput.success(Self.dryRunPreview(deleted)) },
+            prompt: { Self.reminderPrompt(reminder) },
+            again: { deleteReminder(reminderID: reminderID, mode: $0) })
+        {
+            return result
         }
 
         do {
@@ -1605,7 +1660,51 @@ public class EventKitManager {
         }
     }
 
+    private static func reminderPrompt(_ reminder: EKReminder) -> String {
+        var details: [(label: String, value: String)] = []
+        if let components = reminder.dueDateComponents, let due = Calendar.current.date(from: components) {
+            // A reminder can be due on a day without a time.
+            let when = DeleteGuard.when(
+                start: due, end: due, allDay: components.hour == nil, timeZone: .current, locale: .current)
+            details.append(("Due", when))
+        }
+        if let list = reminder.calendar { details.append(("List", list.title)) }
+        return DeleteGuard.prompt(.reminder, title: reminder.title ?? "Untitled", details: details)
+    }
+
     // MARK: - Helper Methods
+
+    /// Every delete calls this right before it removes anything, and goes on only when it returns nil: after `--yes`,
+    /// or after a yes to a prompt that still describes the item. Anything else is the result to end with.
+    ///
+    /// After a yes, `again` runs the whole delete a second time on a store read afresh. The question can stay open for
+    /// long, and the item may have been changed or removed on another device meanwhile.
+    private func resultInsteadOfDeleting(
+        _ mode: DeleteMode, preview: () -> JSONOutput, prompt: () -> String, again: (DeleteMode) -> JSONOutput
+    ) -> JSONOutput? {
+        switch mode {
+        case .preview: return preview()
+        case .ask(let ask):
+            let shown = prompt()
+            guard ask(shown) else { return JSONOutput.error("Cancelled: nothing was deleted.") }
+            // Invalidates every object fetched so far: only `again`, which fetches its own, may run after it.
+            eventStore.reset()
+            return again(.confirmed(shown: shown))
+        case .confirmed(let shown):
+            guard let shown, shown != prompt() else { return nil }
+            return JSONOutput.error(
+                "Nothing was deleted: the item changed while the question was open. Run the command again.")
+        }
+    }
+
+    /// The error of a delete that finds its item gone. After a yes it also says that nothing was deleted: the item was
+    /// there when the question was asked.
+    private static func stopped(_ error: JSONOutput, _ mode: DeleteMode) -> JSONOutput {
+        guard case .confirmed(.some) = mode, let reason = error.toDictionary()["error"] as? String else {
+            return error
+        }
+        return JSONOutput.error("Nothing was deleted. \(reason)")
+    }
 
     private static func dryRunPreview(_ wouldDelete: [String: Any]) -> [String: Any] {
         [

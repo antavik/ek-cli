@@ -244,6 +244,35 @@ private let eventSearchHelp: ArgumentHelp = """
 private let dryRunHelp: ArgumentHelp =
     "Show what would be deleted without deleting anything. Can't be combined with --fields."
 
+private let deleteYesHelp: ArgumentHelp = """
+    Delete without asking in the terminal. Required when there is no terminal, unless --dry-run is given.
+    """
+
+private let deleteDiscussion =
+    "Asks in the terminal first; --yes deletes without asking. Use --dry-run to see what would be deleted."
+
+/// How a delete command goes about it (see `DeleteGuard`). Called before access is requested, so a delete nobody can
+/// confirm never triggers a permission prompt either.
+///
+/// Both ends must be a terminal: the question is shown on stderr, since stdout has only the result, and answered on
+/// stdin.
+private func deleteMode(
+    _ kind: DeleteGuard.Kind, yes: Bool, dryRun: Bool, format: OutputFormat
+) throws -> DeleteMode {
+    let interactive = isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1
+    let mode = DeleteGuard.mode(yes: yes, dryRun: dryRun, interactive: interactive) { prompt in
+        // Keys pressed before the question was on the screen are no answer to it.
+        tcflush(STDIN_FILENO, TCIFLUSH)
+        FileHandle.standardError.write(Data(prompt.utf8))
+        let answer = readLine()
+        // At the end of the input nobody pressed Return, and the result would go on the line of the question.
+        if answer == nil { FileHandle.standardError.write(Data("\n".utf8)) }
+        return DeleteGuard.isYes(answer)
+    }
+    guard let mode else { throw failure(DeleteGuard.refusal(kind), format: format) }
+    return mode
+}
+
 private let occurrenceHelp: ArgumentHelp = """
     For a recurring event, which occurrence: its start time (the startDate shown by event list) \
     or its occurrenceDate. Every occurrence shares one ID.
@@ -945,11 +974,11 @@ struct UpdateCalendar: ParsableCommand {
 struct DeleteCalendar: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "delete",
-        abstract: "Delete a calendar and everything in it (requires --yes).",
+        abstract: "Delete a calendar and everything in it, after asking.",
         discussion: """
             Deleting a calendar also deletes every event or reminder in it and \
-            can't be undone, so the command refuses unless --yes is given. \
-            Preview with --dry-run first.
+            can't be undone. The command asks in the terminal first; --yes \
+            deletes without asking. Preview with --dry-run.
 
             Examples:
               ek-cli calendar delete CALENDAR_ID --dry-run
@@ -960,7 +989,7 @@ struct DeleteCalendar: ParsableCommand {
     @Argument(help: "Calendar ID to delete.")
     var calendarID: String
 
-    @Flag(name: .long, help: "Confirm the deletion. Required unless --dry-run is given.")
+    @Flag(name: .long, help: deleteYesHelp)
     var yes = false
 
     @Flag(name: .long, help: dryRunHelp)
@@ -974,16 +1003,13 @@ struct DeleteCalendar: ParsableCommand {
     }
 
     func run() throws {
-        // Refuse before touching EventKit, so an unconfirmed delete never triggers a permission prompt either.
-        if let refusal = DeleteGuard.calendarDeleteRefusal(yes: yes, dryRun: dryRun) {
-            throw failure(refusal, format: outputFormat.format)
-        }
+        let mode = try deleteMode(.calendar, yes: yes, dryRun: dryRun, format: outputFormat.format)
         let resolvedID = try resolveAliasOption(calendarID, format: outputFormat.format)
         let manager = EventKitManager(output: outputFormat, fields: selection.fields)
         try manager.requestAccess(.all, format: outputFormat.format)
         // The one place a wrong calendar can't be put right again.
         try rejectTitleClash(of: calendarID, resolvedTo: resolvedID, in: .all, manager, format: outputFormat.format)
-        let result = manager.deleteCalendar(calendarID: resolvedID, dryRun: dryRun)
+        let result = manager.deleteCalendar(calendarID: resolvedID, mode: mode)
         try emit(result, format: outputFormat.format)
     }
 }
@@ -993,8 +1019,8 @@ struct DeleteCalendar: ParsableCommand {
 struct DeleteEvent: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "delete",
-        abstract: "Delete a calendar event.",
-        discussion: "Use --dry-run first to see what would be deleted."
+        abstract: "Delete a calendar event, after asking.",
+        discussion: deleteDiscussion
     )
 
     @Argument(help: "The event ID to delete.")
@@ -1005,6 +1031,9 @@ struct DeleteEvent: ParsableCommand {
 
     @Option(name: .long, help: spanHelp)
     var span: EventSpan = .this
+
+    @Flag(name: .long, help: deleteYesHelp)
+    var yes = false
 
     @Flag(name: .long, help: dryRunHelp)
     var dryRun = false
@@ -1019,11 +1048,12 @@ struct DeleteEvent: ParsableCommand {
 
     func run() throws {
         let occurrenceDate = try parseOccurrenceOption(occurrence, format: outputFormat.format)
+        let mode = try deleteMode(.event, yes: yes, dryRun: dryRun, format: outputFormat.format)
         let manager = EventKitManager(
             output: outputFormat, include: detail.include, fields: selection.fields)
         try manager.requestAccess(.events, format: outputFormat.format)
         let result = manager.deleteEvent(
-            eventID: eventID, occurrence: occurrenceDate, span: span, dryRun: dryRun)
+            eventID: eventID, occurrence: occurrenceDate, span: span, mode: mode)
         try emit(result, format: outputFormat.format)
     }
 }
@@ -1031,12 +1061,15 @@ struct DeleteEvent: ParsableCommand {
 struct DeleteReminder: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "delete",
-        abstract: "Delete a reminder.",
-        discussion: "Use --dry-run first to see what would be deleted."
+        abstract: "Delete a reminder, after asking.",
+        discussion: deleteDiscussion
     )
 
     @Argument(help: "The reminder ID to delete.")
     var reminderID: String
+
+    @Flag(name: .long, help: deleteYesHelp)
+    var yes = false
 
     @Flag(name: .long, help: dryRunHelp)
     var dryRun = false
@@ -1050,10 +1083,11 @@ struct DeleteReminder: ParsableCommand {
     }
 
     func run() throws {
+        let mode = try deleteMode(.reminder, yes: yes, dryRun: dryRun, format: outputFormat.format)
         let manager = EventKitManager(
             output: outputFormat, include: detail.include, fields: selection.fields)
         try manager.requestAccess(.reminders, format: outputFormat.format)
-        let result = manager.deleteReminder(reminderID: reminderID, dryRun: dryRun)
+        let result = manager.deleteReminder(reminderID: reminderID, mode: mode)
         try emit(result, format: outputFormat.format)
     }
 }

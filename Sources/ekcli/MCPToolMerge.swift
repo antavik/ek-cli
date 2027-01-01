@@ -40,8 +40,8 @@ extension CommandTool {
             description: """
                 Delete an event, a reminder, or a calendar with everything in it.
 
-                Call it with `dry_run` first to see what would be deleted. Deleting a calendar also deletes every \
-                event or reminder in it and can't be undone, so it is refused unless `yes` is given.
+                Call it with `dry_run` first to see what would be deleted. A delete is refused unless `yes` is given. \
+                Deleting a calendar also deletes every event or reminder in it and can't be undone.
                 """,
             members: [
                 .init(path: ["event", "delete"], when: "for an event", renaming: ["event_id": "id"]),
@@ -54,6 +54,8 @@ extension CommandTool {
                 "id": "The ID of what to delete.",
                 // The help goes on about `--fields`, which the tool doesn't offer.
                 "dry_run": "Show what would be deleted without deleting anything.",
+                // The help speaks of a terminal, which a call never has.
+                "yes": "True only after the user confirmed this delete.",
             ]),
         ToolMerge(
             name: "event_save",

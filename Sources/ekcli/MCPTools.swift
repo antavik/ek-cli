@@ -30,9 +30,8 @@ struct CommandTool {
         that is false, an `availability` of busy, and `allowsModifications` of a calendar that can be written to.
         - Pass `include` to a tool that reads, and only for the details you need.
         - A date in a record is local time, in the form every date property takes.
-        - Before a delete, call `delete` with `dry_run` set to true, show the user what it would delete, and delete \
-        only after they confirm.
-        - Pass `yes` to `delete` only after the user has explicitly confirmed deleting that calendar.
+        - Before a delete, call `delete` with `dry_run` set to true and show the user what it would delete. Call it \
+        with `yes` set to true only after they have explicitly confirmed that delete.
         - `event_save`, `reminder_save` and `calendar_save` create something new unless they get the ID of what to \
         change. To change something, always pass its ID.
         - Leave out every property you do not mean to set. An empty string is a value and can clear a field.

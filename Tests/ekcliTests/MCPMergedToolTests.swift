@@ -67,8 +67,8 @@ final class MCPMergedToolTests: MCPToolTestCase {
             """
             Delete an event, a reminder, or a calendar with everything in it.
 
-            Call it with `dry_run` first to see what would be deleted. Deleting a calendar also deletes every event \
-            or reminder in it and can't be undone, so it is refused unless `yes` is given.
+            Call it with `dry_run` first to see what would be deleted. A delete is refused unless `yes` is given. \
+            Deleting a calendar also deletes every event or reminder in it and can't be undone.
             """)
         XCTAssertEqual(
             try tool("event_save").tool.description,
@@ -109,10 +109,10 @@ final class MCPMergedToolTests: MCPToolTestCase {
     func testPropertyOfOnlySomeCommandsSaysWhich() throws {
         let expected: [String: [String: String]] = [
             "delete": [
-                "yes": "Confirm the deletion. Required unless `dry_run` is given. Only for a calendar.",
                 "occurrence": try XCTUnwrap(description("event_show", "occurrence")) + " Only for an event.",
-                // Every kind takes it.
+                // Every kind takes these.
                 "dry_run": "Show what would be deleted without deleting anything.",
+                "yes": "True only after the user confirmed this delete.",
             ],
             "event_save": [
                 "add_alarms": "Alarms to add, keeping the existing ones (same format as `alarms`). An alarm already "

@@ -67,9 +67,37 @@ struct LiveEventKitTests {
             #expect((preview["wouldDelete"] as? [String: Any])?["id"] as? String == id)
             #expect(try LiveStore.events(in: calendar).count == 1, "a dry run deleted the event")
 
-            try ekcli("event", "delete", id)
+            try ekcli("event", "delete", id, "--yes")
             #expect(try LiveStore.events(in: calendar).isEmpty)
             #expect(try refusal("event", "show", id).contains("Event not found"))
+        }
+    }
+
+    /// The refusal without a terminal needs no store and is in `CLIContractTests`.
+    @Test("an event: its delete asks at a terminal, and only a yes deletes it")
+    func deleteAsksAtATerminal() throws {
+        try LiveStore.withScratch(.event) { calendar in
+            let added = try record(
+                "event",
+                of: try ekcli(
+                    "event", "add", "--calendar", calendar, "--title", "ek-cli-test asked about", "--start",
+                    argument(LiveDates.monday(at: 10)), "--end", argument(LiveDates.monday(at: 11))))
+            let id = try #require(added["id"] as? String)
+            // Stops unless the ID is of the event in the test's own calendar: a yes below deletes it.
+            try #require(try LiveStore.events(in: calendar).map(\.id) == [id])
+
+            let kept = try runEkcliAtATerminal(["event", "delete", id], answer: "n", environment: environment)
+            #expect(kept.stderr.contains("ek-cli-test asked about"), "asked without naming the event.\n\(kept)")
+            #expect(kept.stderr.contains("[y/N]"), "\(kept)")
+            #expect(kept.status == 1, "\(kept)")
+            #expect(try kept.payload()["error"] as? String == "Cancelled: nothing was deleted.", "\(kept)")
+            try #require(try LiveStore.events(in: calendar).map(\.id) == [id], "a no deleted the event")
+
+            let deleted = try runEkcliAtATerminal(["event", "delete", id], answer: "y", environment: environment)
+            #expect(deleted.stderr.contains("[y/N]"), "deleted without asking.\n\(deleted)")
+            #expect(deleted.status == 0, "\(deleted)")
+            #expect(try deleted.payload()["deletedEventID"] as? String == id, "\(deleted)")
+            #expect(try LiveStore.events(in: calendar).isEmpty, "a yes left the event")
         }
     }
 
@@ -86,10 +114,10 @@ struct LiveEventKitTests {
             #expect(listed["searchedFromWeekday"] as? String == "monday")
             #expect((listed["searchedTo"] as? String)?.hasPrefix(argument(LiveDates.monday(4, at: 0))) == true)
 
-            #expect(try refusal("event", "delete", id).contains("--occurrence"))
+            #expect(try refusal("event", "delete", id, "--yes").contains("--occurrence"))
             #expect(try LiveStore.events(in: calendar).count == 4, "a delete that was refused deleted something")
 
-            try ekcli("event", "delete", id, "--occurrence", argument(LiveDates.monday(1, at: 10)))
+            try ekcli("event", "delete", id, "--occurrence", argument(LiveDates.monday(1, at: 10)), "--yes")
             let left = [LiveDates.monday(0, at: 10), LiveDates.monday(2, at: 10), LiveDates.monday(3, at: 10)]
             #expect(try LiveStore.events(in: calendar).map(\.start) == left)
 
@@ -113,7 +141,7 @@ struct LiveEventKitTests {
     func aWholeSeries() throws {
         try LiveStore.withScratch(.event) { calendar in
             let id = try addWeeklyStandup(in: calendar)
-            try ekcli("event", "delete", id, "--occurrence", argument(LiveDates.monday(1, at: 10)))
+            try ekcli("event", "delete", id, "--occurrence", argument(LiveDates.monday(1, at: 10)), "--yes")
 
             try ekcli(
                 "event", "update", id, "--span", "all", "--start", argument(LiveDates.monday(at: 11)), "--end",
@@ -126,11 +154,11 @@ struct LiveEventKitTests {
 
             try ekcli(
                 "event", "delete", stored[1].id, "--span", "future", "--occurrence",
-                argument(LiveDates.monday(2, at: 11)))
+                argument(LiveDates.monday(2, at: 11)), "--yes")
             stored = try LiveStore.events(in: calendar)
             try #require(stored.map(\.start) == [LiveDates.monday(0, at: 11)])
 
-            try ekcli("event", "delete", stored[0].id, "--span", "all")
+            try ekcli("event", "delete", stored[0].id, "--span", "all", "--yes")
             #expect(try LiveStore.events(in: calendar).isEmpty)
         }
     }
@@ -250,7 +278,7 @@ struct LiveEventKitTests {
             #expect((preview["wouldDelete"] as? [String: Any])?["id"] as? String == id)
             #expect(try LiveStore.reminders(in: list).count == 1, "a dry run deleted the reminder")
 
-            try ekcli("reminder", "delete", id)
+            try ekcli("reminder", "delete", id, "--yes")
             #expect(try LiveStore.reminders(in: list).isEmpty)
             #expect(try refusal("reminder", "show", id).contains("Reminder not found"))
 
