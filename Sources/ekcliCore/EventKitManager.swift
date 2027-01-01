@@ -1381,8 +1381,8 @@ public class EventKitManager {
         let watch = partOfSeries && span != .this
         let windowStart = (target.startDate ?? Date()).addingTimeInterval(-86_400)
         let windowEnd = max(windowStart, Date()).addingTimeInterval(4 * 365 * 86_400)
-        let calendars = [target.calendar].compactMap { $0 }
-        let before = watch ? snapshot(from: windowStart, to: windowEnd, calendars: calendars) : nil
+        let calendarIDs = [target.calendar].compactMap { $0?.calendarIdentifier }
+        let before = watch ? snapshot(from: windowStart, to: windowEnd, calendars: calendars(calendarIDs)) : nil
 
         do {
             try eventStore.remove(target, span: span == .this ? .thisEvent : .futureEvents)
@@ -1400,7 +1400,7 @@ public class EventKitManager {
         ]
         if let before = before {
             eventStore.reset()
-            let after = snapshot(from: windowStart, to: windowEnd, calendars: calendars)
+            let after = snapshot(from: windowStart, to: windowEnd, calendars: calendars(calendarIDs))
             let affected = sideEffects(before: before, after: after, expected: [seriesID])
             if !affected.isEmpty {
                 payload["alsoAffected"] = affected
