@@ -65,7 +65,26 @@ ek-cli calendar delete CALENDAR_ID --dry-run
 ek-cli calendar delete CALENDAR_ID --yes
 ```
 
-Deleting a calendar also deletes every event or reminder in it and can't be undone, so the command refuses without `--yes`. `--dry-run` deletes nothing and reports the calendar in `wouldDelete`; a real delete reports it in `deletedCalendar`.
+Deleting a calendar also deletes every event or reminder in it and can't be undone. `--dry-run` deletes nothing and reports the calendar in `wouldDelete`; a real delete reports it in `deletedCalendar`.
+
+#### Confirming a delete
+
+`calendar delete`, `event delete` and `reminder delete` show what they are about to delete and ask:
+
+```text
+Event "Team sync"
+  When      Tue, 5 Jan 2027, 10:00 – 10:30
+  Calendar  Work (iCloud)
+  Scope     this occurrence and every later one
+EventKit can also remove a series split off from this one earlier; the result of the delete then lists it in alsoAffected.
+Delete? [y/N]
+```
+
+- Only `y` or `yes` deletes. Anything else, or Ctrl-D, ends in the error `Cancelled: nothing was deleted.` and exit code `1`.
+- `--yes` deletes without asking. `--dry-run` only previews, also together with `--yes`.
+- The question is on stderr and the answer is read from stdin, so stdout has only the result and can be redirected. When stdin or stderr is not a terminal, as in a script, a pipe or a scheduled job, the command can't ask: without `--yes` it deletes nothing and exits `1`.
+- After a yes the item is looked up again. If what the question showed has changed meanwhile, for example because another device moved the event, nothing is deleted.
+- Long titles are cut off in the question, and control characters are escaped.
 
 ### Aliases
 
@@ -638,10 +657,11 @@ Two things worth knowing:
 **Command:**
 
 ```bash
-ek-cli event delete 'EVENT_ID'
+ek-cli event delete 'EVENT_ID'         # asks first
+ek-cli event delete 'EVENT_ID' --yes   # doesn't ask
 ```
 
-For a recurring event, add `--occurrence` and/or `--span` (see [Recurring events](#recurring-events)).
+See [Confirming a delete](#confirming-a-delete). For a recurring event, add `--occurrence` and/or `--span` (see [Recurring events](#recurring-events)).
 
 To check what would be deleted first, add `--dry-run`: nothing is deleted and the event is reported in `wouldDelete`.
 
@@ -952,10 +972,11 @@ ek-cli reminder complete 'REMINDER_ID'
 **Command:**
 
 ```bash
-ek-cli reminder delete 'REMINDER_ID'
+ek-cli reminder delete 'REMINDER_ID'         # asks first
+ek-cli reminder delete 'REMINDER_ID' --yes   # doesn't ask
 ```
 
-To check what would be deleted first, add `--dry-run`: nothing is deleted and the reminder is reported in `wouldDelete`.
+See [Confirming a delete](#confirming-a-delete). To check what would be deleted first, add `--dry-run`: nothing is deleted and the reminder is reported in `wouldDelete`.
 
 ```bash
 ek-cli reminder delete 'REMINDER_ID' --dry-run
@@ -1147,7 +1168,7 @@ Common errors:
 - `Invalid --<flag> date format`: the message echoes the value it rejected. Use an ISO 8601 timestamp (`2026-01-15T09:00:00Z`, `+10:00` or `+1000` offsets, or no offset for local time) or a shorthand such as `tomorrow 9am` or `+2h` — see [Date Format](#date-format)
 - `Invalid --alarms value`: the message names the entry it rejected and why — see [Alarms and travel time](#alarms-and-travel-time)
 
-Exit codes: `0` success, `1` failure (any `"status": "error"` output, including a refused or not-found event), `2` permission denied, `64` the argument parser rejected the command line (unknown command or flag, an ekctl 1.x command, missing value, a value outside a flag's fixed choices such as `--span sideways` or `--include birthday`, a non-number where a number is expected, `--geocode` without `--location`, or a `--fields` value or combination that isn't allowed), with plain usage text rather than JSON. So `ek-cli event delete "$ID" && echo done` only says done when something was deleted.
+Exit codes: `0` success, `1` failure (any `"status": "error"` output, including a refused or cancelled delete and a not-found event), `2` permission denied, `64` the argument parser rejected the command line (unknown command or flag, an ekctl 1.x command, missing value, a value outside a flag's fixed choices such as `--span sideways` or `--include birthday`, a non-number where a number is expected, `--geocode` without `--location`, or a `--fields` value or combination that isn't allowed), with plain usage text rather than JSON. So `ek-cli event delete "$ID" && echo done` only says done when something was deleted.
 
 ## Privacy
 
