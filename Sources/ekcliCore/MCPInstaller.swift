@@ -191,7 +191,7 @@ public struct MCPInstaller {
     }
 
     /// The command's whole JSON payload. `status` is `error` if any client failed, but every row is still reported.
-    public static func output(_ results: [MCPInstallResult], dryRun: Bool) -> JSONOutput {
+    public static func output(_ results: [MCPInstallResult], dryRun: Bool) -> CommandOutput {
         var payload: [String: Any] = [
             "results": results.map(\.dictionary),
             "count": results.count,
@@ -203,7 +203,7 @@ public struct MCPInstaller {
             payload["error"] =
                 "Failed to register ek-cli with " + failed.map(\.client.displayName).joined(separator: ", ")
         }
-        return JSONOutput.success(payload)
+        return CommandOutput.success(payload)
     }
 
     // MARK: - Reading configs

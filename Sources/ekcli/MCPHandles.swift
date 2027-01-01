@@ -89,7 +89,7 @@ extension IDHandles {
                 answer[key] = naming(called, in: message, kind)
             }
         }
-        return JSONOutput.success(answer).format(.sparseJSON)
+        return CommandOutput.success(answer).format(.sparseJSON)
     }
 
     private mutating func named(_ record: [String: Any], _ kind: Kind) -> [String: Any] {

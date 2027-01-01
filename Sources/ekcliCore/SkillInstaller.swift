@@ -174,7 +174,7 @@ public struct SkillInstaller {
     /// The command's whole JSON payload. `status` is `error` if any agent failed, but every row is still reported.
     public static func output(
         _ results: [SkillInstallResult], scope: SkillScope, dryRun: Bool
-    ) -> JSONOutput {
+    ) -> CommandOutput {
         var payload: [String: Any] = [
             "results": results.map(\.dictionary),
             "count": results.count,
@@ -188,7 +188,7 @@ public struct SkillInstaller {
                 "Failed to install the skill for "
                 + failed.map(\.agent.displayName).joined(separator: ", ")
         }
-        return JSONOutput.success(payload)
+        return CommandOutput.success(payload)
     }
 
     // MARK: - Filesystem

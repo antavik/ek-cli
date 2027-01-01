@@ -51,14 +51,14 @@ private func rejectTitleClash(
 }
 
 /// Prints a command's result and fails the command if it's an error, so the exit code agrees with its `status`.
-private func emit(_ result: JSONOutput, format: OutputFormat) throws {
+private func emit(_ result: CommandOutput, format: OutputFormat) throws {
     result.write(format)
     if result.isError { throw ExitCode.failure }
 }
 
 /// Prints `message` as the error payload and returns the failure to throw: `throw failure(...)` keeps the exit visible.
 func failure(_ message: String, format: OutputFormat) -> ExitCode {
-    JSONOutput.error(message).write(format)
+    CommandOutput.error(message).write(format)
     return .failure
 }
 
@@ -1143,7 +1143,7 @@ struct AliasSet: ParsableCommand {
         do {
             try ConfigManager.setAlias(name: name, id: id)
             print(
-                JSONOutput.success([
+                CommandOutput.success([
                     "status": "success",
                     "message": "Alias '\(name)' set successfully",
                     "alias": [
@@ -1173,7 +1173,7 @@ struct AliasRemove: ParsableCommand {
             let removed = try ConfigManager.removeAlias(name: name)
             if removed {
                 print(
-                    JSONOutput.success([
+                    CommandOutput.success([
                         "status": "success",
                         "message": "Alias '\(name)' removed successfully",
                     ]).format(outputFormat.format))
@@ -1208,7 +1208,7 @@ struct AliasList: ParsableCommand {
         }
 
         print(
-            JSONOutput.success([
+            CommandOutput.success([
                 "aliases": aliasList,
                 "count": aliasList.count,
                 "configPath": ConfigManager.configPath(),

@@ -2,23 +2,23 @@ import ArgumentParser
 import Foundation
 
 /// Consistent formatting for all CLI output: valid JSON by default, or CSV or text (see `format(_:)`).
-public struct JSONOutput {
+public struct CommandOutput {
     private let data: [String: Any]
 
     private init(_ data: [String: Any]) {
         self.data = data
     }
 
-    public static func success(_ data: [String: Any]) -> JSONOutput {
+    public static func success(_ data: [String: Any]) -> CommandOutput {
         var output = data
         if output["status"] == nil {
             output["status"] = "success"
         }
-        return JSONOutput(output)
+        return CommandOutput(output)
     }
 
-    public static func error(_ message: String) -> JSONOutput {
-        return JSONOutput([
+    public static func error(_ message: String) -> CommandOutput {
+        return CommandOutput([
             "status": "error",
             "error": message,
         ])

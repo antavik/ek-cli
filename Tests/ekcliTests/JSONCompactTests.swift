@@ -15,7 +15,7 @@ final class JSONCompactTests: XCTestCase {
             "location": ["latitude": 37.33182],
             "alarms": [-900, 0.5],
         ]
-        let output = JSONOutput.success(["events": [record, [:]]])
+        let output = CommandOutput.success(["events": [record, [:]]])
         let expected =
             #"{"events":[{"alarms":[-900,0.5],"allDay":true,"count":9007199254740993,"#
             + #""id":"CAL:UID/RID=953161200","location":{"latitude":37.33182},"notes":null,"#
@@ -26,13 +26,13 @@ final class JSONCompactTests: XCTestCase {
     }
 
     func testAnErrorIsOnOneLine() {
-        XCTAssertEqual(JSONOutput.error("No such event").toJSON(), #"{"error":"No such event","status":"error"}"#)
+        XCTAssertEqual(CommandOutput.error("No such event").toJSON(), #"{"error":"No such event","status":"error"}"#)
     }
 
     // MARK: - --format json-pretty
 
     func testPrettyJSONIsTheSameValuesIndented() throws {
-        let output = JSONOutput.success(["events": [["id": "CAL:UID/RID=1", "title": "Обед"]], "count": 1])
+        let output = CommandOutput.success(["events": [["id": "CAL:UID/RID=1", "title": "Обед"]], "count": 1])
         let expected = """
             {
               "count" : 1,
@@ -61,7 +61,7 @@ final class JSONCompactTests: XCTestCase {
             "location": NSNull(), "attendees": [[String: Any]](), "recurrenceRules": [rule],
             "calendar": ["id": "C", "source": NSNull()],
         ]
-        let output = JSONOutput.success(["event": record, "events": [record], "count": 1])
+        let output = CommandOutput.success(["event": record, "events": [record], "count": 1])
         let sparse =
             #"{"allDay":false,"calendar":{"id":"C"},"id":"A","recurrenceRules":[{"daysOfTheWeek":["mon"],"#
             + #""frequency":"daily","interval":1}],"title":"","travelTimeMinutes":0}"#
@@ -71,7 +71,7 @@ final class JSONCompactTests: XCTestCase {
 
     /// A listing that found nothing must still say so.
     func testSparseJSONKeepsTheTopLevelAsItIs() throws {
-        let output = JSONOutput.success(["events": [Any](), "count": 0, "configPath": NSNull()])
+        let output = CommandOutput.success(["events": [Any](), "count": 0, "configPath": NSNull()])
         XCTAssertEqual(output.format(.sparseJSON), #"{"configPath":null,"count":0,"events":[],"status":"success"}"#)
     }
 
@@ -85,7 +85,7 @@ final class JSONCompactTests: XCTestCase {
     /// What `toJSON()` falls back to is written by hand, so it is checked too.
     func testAnOutputThatCannotBeSerializedIsStillCompactJSON() throws {
         let loneSurrogate = NSString(characters: [0x41, 0xD800, 0x42], length: 3) as String
-        let json = JSONOutput.success(["title": loneSurrogate]).toJSON()
+        let json = CommandOutput.success(["title": loneSurrogate]).toJSON()
 
         XCTAssertFalse(json.contains("\n") || json.contains("\": ") || json.contains(", \""), json)
         let parsed = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], json)
