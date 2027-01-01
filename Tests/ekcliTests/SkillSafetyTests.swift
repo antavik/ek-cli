@@ -88,6 +88,13 @@ final class SkillSafetyTests: XCTestCase {
         }
     }
 
+    func testReadmeAndAgentDocsNameUninstall() throws {
+        for page in ["README.md", "docs/ai-agents.md"] {
+            let text = try String(contentsOf: repoRoot.appendingPathComponent(page), encoding: .utf8)
+            XCTAssertTrue(text.contains("ek-cli uninstall"), "\(page) never mentions `ek-cli uninstall`")
+        }
+    }
+
     // MARK: - Helpers
 
     private var repoRoot: URL {

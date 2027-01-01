@@ -84,6 +84,7 @@ final class CommandTreeTests: XCTestCase {
             "next": "Next",
             "free": "Free",
             "install": "InstallCommand",
+            "uninstall": "UninstallCommand",
             "mcp install": "MCPInstallCommand",
         ]
         let leaves = leafCommands(under: Ekcli.self).map { ($0.path, String(describing: $0.type)) }
@@ -111,6 +112,13 @@ final class CommandTreeTests: XCTestCase {
         XCTAssertEqual(String(describing: type(of: install)), "MCPInstallCommand")
     }
 
+    func testUninstallTakesAnAgentAndADryRun() throws {
+        let uninstall = try Ekcli.parseAsRoot(["uninstall", "--agent", "claude", "--dry-run"])
+        XCTAssertEqual(String(describing: type(of: uninstall)), "UninstallCommand")
+        XCTAssertNoThrow(
+            try Ekcli.parseAsRoot(["uninstall", "--agent", "claude", "--scope", "project", "--dry-run"]))
+    }
+
     // MARK: - Root help
 
     /// The four shortcuts are about events, which their names don't say, so root help gives them their own heading.
@@ -118,7 +126,7 @@ final class CommandTreeTests: XCTestCase {
         let configuration = Ekcli.configuration
         XCTAssertEqual(
             configuration.ungroupedSubcommands.map { $0._commandName },
-            ["event", "reminder", "calendar", "alias", "install", "mcp"])
+            ["event", "reminder", "calendar", "alias", "install", "uninstall", "mcp"])
         XCTAssertEqual(configuration.groupedSubcommands.map(\.name), ["Event shortcut"])
         XCTAssertEqual(
             configuration.groupedSubcommands.flatMap(\.subcommands).map { $0._commandName },
@@ -179,6 +187,7 @@ final class CommandTreeTests: XCTestCase {
             ["list"],
             ["help", "event"],
             ["install", "--agent", "claude"],
+            ["uninstall"],
             ["mcp", "install", "--dry-run"],
             ["mcp"],
         ]

@@ -191,13 +191,9 @@ struct MCPInstallCommand: ParsableCommand {
     @OptionGroup var outputFormat: OutputFormatOptions
 
     func run() throws {
-        // `$HOME` as in `InstallCommand`: it is the home the clients will use.
         let environment = ProcessInfo.processInfo.environment
-        let home =
-            environment["HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-            ?? FileManager.default.homeDirectoryForCurrentUser
         let installer = MCPInstaller(
-            home: home, environment: environment,
+            home: homeDirectory(in: environment), environment: environment,
             executable: MCPInstaller.registeredPath(
                 executablePath: MCPCommand.executable.path,
                 workingDirectory: FileManager.default.currentDirectoryPath),

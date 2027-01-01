@@ -73,9 +73,9 @@ extension CommandTool {
     /// that a property can't stand for: leaving it out would make the tool do less than the command.
     static func all(dumpHelp json: String) throws -> [CommandTool] {
         let root = try JSONDecoder().decode(HelpDump.self, from: Data(json.utf8)).command
-        // `install` and `mcp` set ek-cli up or serve these tools, and `help` prints text for a terminal.
+        // `install`, `uninstall` and `mcp` set ek-cli up or serve these tools, and `help` prints text for a terminal.
         let commands = try (root.subcommands ?? [])
-            .filter { !["install", "mcp", "help"].contains($0.commandName) }
+            .filter { !["install", "uninstall", "mcp", "help"].contains($0.commandName) }
             .flatMap { try tools(under: $0, path: [$0.commandName]) }
         return try merged(commands)
     }

@@ -30,6 +30,20 @@ Some agents read more than their own directory. OpenCode also loads `.claude/ski
 
 Start a new agent session afterwards so it picks up the skill.
 
+`ek-cli uninstall` removes the skill again. Run it before you remove ek-cli itself, which leaves the skill behind.
+
+```bash
+ek-cli uninstall --agent all --dry-run          # see where the skill is installed, change nothing
+ek-cli uninstall --agent claude                 # one agent (repeatable)
+ek-cli uninstall --agent all --scope project    # from the current project
+```
+
+Without `--agent`, nothing is removed, and the error gives the first of these commands. It never prompts. Each agent gets a row in `results` with an `action` of `uninstalled`, `would-uninstall`, `absent` (there was no skill to remove, which is not an error), or `failed`. `--dry-run` runs the same checks as a real uninstall, so it reports the same failures. If any agent fails, the others are still uninstalled and the command exits `1`.
+
+A `SKILL.md` identical to the one this ek-cli installs is deleted. One that differs, because you edited it or another version of ek-cli wrote it, is renamed to `SKILL.md.<timestamp>.bak` beside it (reported as `backupPath`). Earlier backups and any other files in the `ek-cli` folder are never deleted: the folder is removed only when it is empty, and otherwise the row's `note` says that it was kept. If the `ek-cli` folder or the `SKILL.md` is a symlink, only the link is removed, not what it points to. As with an install, a project uninstall won't follow a link that leads outside the project.
+
+Agents that read the same folder lose the skill together. In a project that is Codex and both Antigravity agents, which share `.agents/skills`; the `note` names the ones you didn't choose. OpenCode and Pi also read other agents' folders, as described above, so they may still see the skill after you uninstall it from their own.
+
 ## MCP server
 
 `ek-cli mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server. An MCP client such as Claude Desktop or LM Studio starts it and calls ek-cli's commands as tools, so an AI model can read and change your calendars and reminders without a shell. You don't run it yourself: `ek-cli mcp install` registers it with your client, and the client starts it when it needs it.
@@ -63,7 +77,7 @@ Each client gets a row in `results` with an `action` of `installed`, `updated`, 
 
 ### Tools
 
-A command is a tool, named after its path: `ek-cli event list` is `event_list`, `ek-cli free` is `free`. Options are properties in snake_case (`--dry-run` is `dry_run`). `install` and `mcp` themselves are not tools, and there is no `format` or `time_format`: a tool answers with the command's JSON in a lighter shape (below). A call that is refused before the command runs, or that the command's argument parser rejects, answers with a plain-text error instead.
+A command is a tool, named after its path: `ek-cli event list` is `event_list`, `ek-cli free` is `free`. Options are properties in snake_case (`--dry-run` is `dry_run`). `install`, `uninstall` and `mcp` themselves are not tools, and there is no `format` or `time_format`: a tool answers with the command's JSON in a lighter shape (below). A call that is refused before the command runs, or that the command's argument parser rejects, answers with a plain-text error instead.
 
 There are 15 tools, fewer than there are commands, because a model chooses more surely among fewer. Four tools stand for several commands each:
 

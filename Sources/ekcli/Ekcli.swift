@@ -294,7 +294,8 @@ struct Ekcli: ParsableCommand {
         // Written once, in the Info.plist linked into the program: dist.sh stamps a release's version there.
         version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
         subcommands: [
-            EventCmd.self, ReminderCmd.self, CalendarCmd.self, Alias.self, InstallCommand.self, MCPCommand.self,
+            EventCmd.self, ReminderCmd.self, CalendarCmd.self, Alias.self, InstallCommand.self,
+            UninstallCommand.self, MCPCommand.self,
         ],
         // The parser appends "SUBCOMMANDS" to the name in help.
         groupedSubcommands: [

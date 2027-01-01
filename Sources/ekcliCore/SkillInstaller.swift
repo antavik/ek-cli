@@ -7,6 +7,10 @@ public struct SkillInstallResult: Equatable, Sendable {
         case unchanged
         case wouldInstall = "would-install"
         case wouldUpdate = "would-update"
+        case uninstalled
+        case wouldUninstall = "would-uninstall"
+        /// Nothing to uninstall: not a failure.
+        case absent
         case failed
     }
 
@@ -15,6 +19,8 @@ public struct SkillInstallResult: Equatable, Sendable {
     public let action: Action
     public let backupPath: String?
     public let error: String?
+    /// What else the user should know about an uninstall. A `var`, so that only uninstall has to pass it.
+    public var note: String?
 
     /// Row for JSON / CSV / text output. Unset keys are omitted, not null, so text shows no empty backup or error line.
     public var dictionary: [String: Any] {
@@ -26,6 +32,7 @@ public struct SkillInstallResult: Equatable, Sendable {
         ]
         if let backupPath { row["backupPath"] = backupPath }
         if let error { row["error"] = error }
+        if let note { row["note"] = note }
         return row
     }
 }
@@ -54,8 +61,8 @@ public struct SkillInstaller {
     public let home: URL
     public let projectDirectory: URL
     public let environment: [String: String]
-    private let now: () -> Date
-    private let fileManager = FileManager.default
+    let now: () -> Date
+    let fileManager = FileManager.default
 
     public init(
         skill: Data = Data(BundledSkill.content.utf8),
@@ -259,7 +266,7 @@ public struct SkillInstaller {
     }
 
     /// `url` with links resolved as far as the path exists, and the rest appended unchanged.
-    private func resolvedExistingPrefix(of url: URL) -> String {
+    func resolvedExistingPrefix(of url: URL) -> String {
         var existing = url
         var rest: [String] = []
         while (try? fileManager.attributesOfItem(atPath: existing.path)) == nil {
@@ -275,7 +282,7 @@ public struct SkillInstaller {
 
     /// An agent whose location comes from an environment variable set to a relative path can't be installed for:
     /// installing at the default location instead would report success for a skill the agent never reads.
-    private func checkEnvironment(for agent: SkillAgent, scope: SkillScope) throws {
+    func checkEnvironment(for agent: SkillAgent, scope: SkillScope) throws {
         guard scope == .user else { return }
         let key: String?
         switch agent {

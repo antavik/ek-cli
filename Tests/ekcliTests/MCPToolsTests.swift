@@ -50,7 +50,8 @@ final class MCPToolsTests: XCTestCase {
         let names = try commandTools().map(\.tool.name)
         XCTAssertFalse(names.isEmpty, "no tools; the check would pass vacuously")
         let setup = names.filter {
-            ["install", "init"].contains($0) || $0.hasPrefix("install_") || $0.hasPrefix("mcp_")
+            ["install", "uninstall", "init"].contains($0) || $0.hasPrefix("install_")
+                || $0.hasPrefix("uninstall_") || $0.hasPrefix("mcp_")
         }
         XCTAssertEqual(setup, [])
     }
@@ -208,7 +209,7 @@ final class MCPToolsTests: XCTestCase {
     private func exposedCommands() -> [(name: String, type: ParsableCommand.Type)] {
         leafCommands(under: Ekcli.self).compactMap { command in
             let words = command.path.components(separatedBy: " ")
-            guard words[0] != "install", words[0] != "mcp" else { return nil }
+            guard !["install", "uninstall", "mcp"].contains(words[0]) else { return nil }
             guard !["today", "tomorrow", "reminder complete"].contains(command.path) else { return nil }
             return (name: words.joined(separator: "_"), type: command.type)
         }

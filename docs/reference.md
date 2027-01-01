@@ -237,7 +237,7 @@ ek-cli today --include all
 ```
 
 - Names are comma-separated, and `all` adds every detail. An unknown name is rejected with exit code `64` and a message naming it, so a typo can't silently drop a detail. An empty value adds nothing.
-- Every command that returns an event or reminder takes it: every `event` and `reminder` command, and `today`, `tomorrow` and `next`. `calendar`, `alias`, `free` and `install` don't.
+- Every command that returns an event or reminder takes it: every `event` and `reminder` command, and `today`, `tomorrow` and `next`. `calendar`, `alias`, `free`, `install` and `uninstall` don't.
 - The results of `add`, `update` and `delete`, and `--dry-run` previews, are brief too unless `--include` is given.
 
 Some fields say where an event came from, so you can tell your own entries from invitations and subscribed feeds. `calendar.calendarType` and `calendar.source`, which match `calendar list`, and `myStatus` are there unless `--fields` leaves them out. `myStatus` is your own reply as an attendee (`pending` for an unanswered invitation), or `null` when you aren't one. With `--include organizer`, `organizer` is `{"name", "email", "isCurrentUser"}` (`email` only when known), or `null` when there is none. With `--include attendees`, each attendee also has `isCurrentUser`. Treat these as hints, since the person sending an invitation chooses the organizer's name just as they choose its title.
