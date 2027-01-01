@@ -5,7 +5,18 @@ import Foundation
 /// ek-cli only asks these programs to show or to add its entry. Removing or replacing one is for the user to decide: a
 /// row for an entry that differs fails and gives the commands to do it by hand.
 extension MCPInstaller {
-    /// What the client has under ek-cli's name.
+    /// An entry under ek-cli's name in a client's config.
+    struct FoundEntry {
+        /// The entry as read: the object in the file; for Codex the `transport` object of `mcp get --json`; `[:]` for an
+        /// OpenCode value that is not an object.
+        let fields: [String: Any]
+        /// Where it was read from, nil when a program was asked.
+        let file: URL?
+        /// The keys leading to it, e.g. ["mcpServers"] or ["mcp", "servers"]. Empty when a program was asked.
+        let keyPath: [String]
+    }
+
+    /// What an install has to deal with under ek-cli's name.
     private enum CurrentEntry {
         case absent
         /// Starts this ek-cli as an MCP server.
@@ -116,28 +127,48 @@ extension MCPInstaller {
     private func currentEntry(
         of client: MCPClient, _ program: ClientProgram, at programFile: URL
     ) throws -> CurrentEntry {
+        let found: [FoundEntry]
         switch program {
-        case .claude: return try claudeEntry(of: client)
-        case .codex: return try codexEntry(of: client, at: programFile)
-        case .opencode: return try opencodeEntry(of: client)
+        case .claude: found = try claudeEntries(of: client)
+        case .codex: found = try codexEntries(of: client, at: programFile)
+        case .opencode: found = try opencodeEntries(of: client)
+        }
+        // Which of several entries the client uses isn't known here, so every one has to match.
+        if let other = found.first(where: { !startsServer($0, of: program) }) { return .different(file: other.file) }
+        return found.isEmpty ? .absent : .same
+    }
+
+    /// Whether the entry starts this ek-cli, in the form `program` writes it.
+    private func startsServer(_ entry: FoundEntry, of program: ClientProgram) -> Bool {
+        let fields = entry.fields
+        switch program {
+        case .claude:
+            // An entry without a type is one that is started as a program.
+            return (fields["type"] == nil || fields["type"] as? String == "stdio") && startsServer(fields)
+        case .codex:
+            return startsServer(fields)
+        case .opencode:
+            // `command` means nothing for a server at a URL; here it is one array of the program and its arguments.
+            guard fields["url"] == nil, fields["type"] as? String != "remote",
+                let command = fields["command"] as? [String], let head = command.first
+            else { return false }
+            return startsServer(["command": head, "args": Array(command.dropFirst())])
         }
     }
 
     /// Read from the file, because `claude mcp get` prints text for people.
-    private func claudeEntry(of client: MCPClient) throws -> CurrentEntry {
+    func claudeEntries(of client: MCPClient) throws -> [FoundEntry] {
         let file = (try location("CLAUDE_CONFIG_DIR", for: client) ?? home).appendingPathComponent(".claude.json")
-        guard let data = try contents(of: file) else { return .absent }
+        guard let data = try contents(of: file) else { return [] }
         let config = try Self.object(data, from: file)
         guard let servers = try Self.object(at: "mcpServers", in: config, from: file),
             let entry = try Self.object(at: Self.serverName, in: servers, from: file)
-        else { return .absent }
-        // An entry without a type is one that is started as a program.
-        let isProgram = entry["type"] == nil || entry["type"] as? String == "stdio"
-        return isProgram && startsServer(entry) ? .same : .different(file: file)
+        else { return [] }
+        return [FoundEntry(fields: entry, file: file, keyPath: ["mcpServers"])]
     }
 
     /// Asked of the program, because Codex's config is TOML.
-    private func codexEntry(of client: MCPClient, at programFile: URL) throws -> CurrentEntry {
+    func codexEntries(of client: MCPClient, at programFile: URL) throws -> [FoundEntry] {
         // Codex reads it as well; this only makes sure that it can be used.
         _ = try location("CODEX_HOME", for: client)
         let arguments = ["mcp", "get", Self.serverName, "--json"]
@@ -145,7 +176,7 @@ extension MCPInstaller {
         if let result, result.status != 0,
             [result.stdout, result.stderr].contains(where: { Self.text($0).contains("No MCP server named") })
         {
-            return .absent
+            return []
         }
         // Any other answer may hide an entry, so nothing is added after it.
         guard let result, result.status == 0,
@@ -160,13 +191,13 @@ extension MCPInstaller {
                     "Cannot tell whether \(client.displayName) already has an \(Self.serverName) entry: "
                     + "`\(Self.shellCommand(.codex, arguments))` failed. \(reason)")
         }
-        return startsServer(transport) ? .same : .different(file: nil)
+        return [FoundEntry(fields: transport, file: nil, keyPath: [])]
     }
 
     /// OpenCode reads two files, and an entry can be in two places in each. Its own directory variable adds a directory
     /// to the usual one and does not replace it. Which entry of several it uses, and which file its `mcp add` writes,
-    /// isn't known here, so every one has to match.
-    private func opencodeEntry(of client: MCPClient) throws -> CurrentEntry {
+    /// isn't known here, so every one is returned.
+    func opencodeEntries(of client: MCPClient) throws -> [FoundEntry] {
         let base = try location("XDG_CONFIG_HOME", for: client) ?? home.appendingPathComponent(".config")
         var directories = [base.appendingPathComponent("opencode")]
         if let own = try location("OPENCODE_CONFIG_DIR", for: client), own.path != directories[0].path {
@@ -176,21 +207,17 @@ extension MCPInstaller {
             ["opencode.json", "opencode.jsonc"].map { directory.appendingPathComponent($0) }
         }
 
-        var current = CurrentEntry.absent
+        var found: [FoundEntry] = []
         for file in files {
             guard let data = try contents(of: file) else { continue }
             let config = try Self.object(data, from: file, options: .json5Allowed)
             guard let servers = try Self.object(at: "mcp", in: config, from: file) else { continue }
             let nested = try Self.object(at: "servers", in: servers, from: file) ?? [:]
-            for entry in [nested[Self.serverName], servers[Self.serverName]].compactMap({ $0 }) {
-                // `command` means nothing for a server at a URL; here it is one array of the program and its arguments.
-                guard let entry = entry as? [String: Any], entry["url"] == nil, entry["type"] as? String != "remote",
-                    let command = entry["command"] as? [String], let program = command.first,
-                    startsServer(["command": program, "args": Array(command.dropFirst())])
-                else { return .different(file: file) }
-                current = .same
+            for (parent, keyPath) in [(nested, ["mcp", "servers"]), (servers, ["mcp"])] {
+                guard let entry = parent[Self.serverName] else { continue }
+                found.append(FoundEntry(fields: entry as? [String: Any] ?? [:], file: file, keyPath: keyPath))
             }
         }
-        return current
+        return found
     }
 }
